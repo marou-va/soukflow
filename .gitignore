@@ -1,0 +1,8 @@
+.venv/
+__pycache__/
+*.pyc
+.env
+~$*
+# Shop pages and catalogues belong to the shops: never published
+data/*
+!data/modele_boutique.csv

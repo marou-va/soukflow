@@ -1,0 +1,19 @@
+# If the container already exists, use: docker start soukflow-cassandra
+# One Cassandra node for development, kept small for an 8 GB laptop.
+services:
+  cassandra:
+    image: cassandra:5.0
+    container_name: soukflow-cassandra
+    ports:
+      - "127.0.0.1:9042:9042"      # reachable from this PC only
+    environment:
+      CASSANDRA_CLUSTER_NAME: soukflow
+      CASSANDRA_DC: dc1
+      CASSANDRA_ENDPOINT_SNITCH: GossipingPropertyFileSnitch
+      MAX_HEAP_SIZE: 512M          # Java memory; the default would be far larger
+      HEAP_NEWSIZE: 128M
+    mem_limit: 1200m
+    volumes:
+      - cassandra_data:/var/lib/cassandra
+volumes:
+  cassandra_data:
