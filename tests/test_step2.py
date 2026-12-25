@@ -47,7 +47,10 @@ class Matching(unittest.TestCase):
         self.assertEqual(compare(P("MSI Cyborg", "4711377412513"), P(MSI, "4711377412513"))[2], "barcode")
 
     def test_real_ultrapc_products_are_never_merged(self):
-        path = pathlib.Path(glob.glob(str(ROOT / "data/ultrapc_*.jsonl"))[0])
+        files = glob.glob(str(ROOT / "data/ultrapc_*.jsonl"))
+        if not files:
+            self.skipTest("no UltraPC data on this computer")
+        path = pathlib.Path(files[0])
         rows = [json.loads(x) for x in path.read_text(encoding="utf-8").splitlines()]
         wrong = [(a["name"], b["name"]) for a, b in itertools.combinations(rows, 2) if compare(a, b)[0] == "same"]
         self.assertEqual(wrong, [])

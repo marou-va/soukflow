@@ -205,6 +205,8 @@ def main():
     offline = "--files" in sys.argv
     products = from_files() if offline else from_cassandra()
     source = "fichiers" if offline else "Cassandra"
+    if not products:
+        sys.exit("Aucun produit. Lance d'abord : python collector/listings.py (voir README.md)")
     print(f"{len(products)} produits lus depuis {source}. Ouvre http://localhost:8000 (Ctrl+C pour arrêter)", flush=True)
     http.server.ThreadingHTTPServer(("127.0.0.1", 8000), handler(products, source)).serve_forever()
 
