@@ -27,7 +27,7 @@ Windows, macOS ou Linux. L'application marche **sans Cassandra ni Docker** : com
 - Seulement pour Cassandra : [Docker Desktop](https://www.docker.com/products/docker-desktop/) et 8 Go de RAM
 
 ### 2. Télécharger le projet
-Le dépôt est privé : il faut un compte GitHub invité par son propriétaire.
+Dans un terminal :
 ```
 git clone https://github.com/marou-va/soukflow.git
 cd soukflow
