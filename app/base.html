@@ -1,0 +1,79 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>SoukFlow, base Cassandra</title>
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#fff,#0d1c1c);--ink:light-dark(#173432,#e6efec);--deep:#103c3c;--panel:light-dark(#edf3f1,#152a2a);--line:light-dark(#c6d4cf,#2c4745);--edge:light-dark(#849c95,#55736d);--soft:light-dark(#4d6661,#a3b9b3);--act:light-dark(#103c3c,#8fcabd);--on:light-dark(#fff,#0d1c1c);--gold:#e9b44c;--warn:light-dark(#a93519,#ff9d80);--mono:Consolas,"Courier New",monospace}
+*{box-sizing:border-box;min-width:0}body{margin:0;font:16px/1.5 Calibri,"Segoe UI",sans-serif;color:var(--ink);background:var(--bg);overflow-x:clip}
+h1,h2{font-family:Cambria,Georgia,serif}h1,h2,h3{line-height:1.2;margin:0}h1{font-size:30px}h2{font-size:26px;overflow-wrap:anywhere}h3{font-size:18px;margin:26px 0 10px}p{margin:0}
+button,input,textarea{font:inherit;color:inherit}button{cursor:pointer}:focus-visible{outline:3px solid var(--gold);outline-offset:2px}[hidden]{display:none!important}
+.wrap{max-width:1280px;margin:auto;padding-inline:clamp(16px,3vw,32px)}
+header{background:var(--deep);color:#fff;padding-top:20px}.top{display:flex;flex-wrap:wrap;gap:6px 24px;align-items:baseline;justify-content:space-between}header a{color:#fff}
+#facts{color:#d5e4df;margin-top:6px}#nodes{display:flex;flex-wrap:wrap;gap:8px;margin-top:10px}#nodes span{padding:3px 12px;border-radius:20px;background:#ffffff1c}#nodes .down{background:#ffb59f;color:#3a120a;font-weight:600}
+#views{display:flex;gap:4px;margin-top:16px;overflow-x:auto}#views button{flex:none;min-height:46px;padding:8px 18px;border:0;border-radius:8px 8px 0 0;background:none;color:#d5e4df}#views button:hover{background:#ffffff1c}#views [aria-pressed=true]{background:var(--bg);color:var(--ink);font-weight:600}
+main{padding-block:24px 56px}#error{margin-bottom:20px}.split{display:grid;grid-template-columns:270px minmax(0,1fr);gap:32px;align-items:start}
+.list{display:grid;gap:8px}.list button{text-align:left;border:1px solid var(--line);border-radius:8px;background:none;padding:10px 14px;overflow-wrap:anywhere}.list button:hover{border-color:var(--act)}.list [aria-pressed=true]{background:var(--act);border-color:var(--act);color:var(--on)}.list b{font:600 14px var(--mono)}.list span{display:block;font-size:15px}
+.soft{color:var(--soft)}.mono{font-family:var(--mono);font-size:14px}
+.keys{display:flex;flex-wrap:wrap;gap:8px;margin-top:14px}.keys div{border-radius:8px;padding:8px 14px;background:var(--panel)}.keys .p{background:var(--deep);color:#fff}.keys .c{background:var(--gold);color:#1d2b2a}.keys small{display:block;font-size:14px}
+.scroll{overflow:auto;max-height:480px;border:1px solid var(--line);border-radius:8px}table{border-collapse:collapse;width:100%;font-size:15px}th,td{text-align:left;padding:8px 12px;border-bottom:1px solid var(--line);vertical-align:top;max-width:340px;overflow-wrap:anywhere;min-width:90px}thead th{position:sticky;top:0;background:var(--panel)}tr:last-child td{border-bottom:0}td i{color:var(--soft)}tr.pick{cursor:pointer}tr.pick:hover td{background:var(--panel)}td button{border:0;background:none;padding:0;color:var(--act);text-align:left;text-decoration:underline;text-underline-offset:3px}
+pre{margin:0;padding:14px;border-radius:8px;background:var(--panel);overflow:auto;font:14px/1.5 var(--mono);white-space:pre-wrap;overflow-wrap:anywhere}details{margin-top:18px}summary{cursor:pointer;font-weight:600;min-height:32px}
+textarea{width:100%;min-height:96px;padding:12px;border:1px solid var(--edge);border-radius:8px;background:var(--bg);font:15px/1.5 var(--mono);resize:vertical}
+.row{display:flex;flex-wrap:wrap;gap:8px;margin-block:10px}.btn{min-height:44px;padding:8px 20px;border:1px solid var(--act);border-radius:8px;background:var(--act);color:var(--on);font-weight:600}.btn:hover{opacity:.9}.chip{min-height:38px;padding:5px 14px;border:1px solid var(--line);border-radius:20px;background:none}.chip:hover{border-color:var(--act);background:var(--panel)}
+.bad{padding:14px 16px;border-radius:8px;background:light-dark(#fbeae4,#3a211a);color:var(--warn);overflow-wrap:anywhere}.gap{margin-top:12px}
+@media(max-width:900px){.split{grid-template-columns:1fr;gap:20px}}
+</style>
+</head>
+<body>
+<header><div class="wrap"><div class="top"><h1>Base Cassandra</h1><a href="/">Retour à la boutique</a></div><p id="facts">Connexion…</p><p id="nodes" aria-live="polite"></p>
+<nav id="views" aria-label="Vues"><button data-v="tables">Tables et données</button><button data-v="cql">Requête CQL</button><button data-v="live">Lectures en direct</button></nav></div></header>
+<main class="wrap"><p id="error" class="bad" hidden></p>
+<section id="tables" class="split"><div class="list" id="names"></div><div id="table"></div></section>
+<section id="cql" hidden><h2>Interroger la base</h2><p class="soft">Lecture seule : cette page accepte uniquement SELECT.</p>
+  <form id="ask" class="gap"><textarea id="q" aria-label="Requête CQL" spellcheck="false"></textarea><div class="row"><button class="btn">Exécuter</button></div></form>
+  <h3>Exemples</h3><div class="row" id="examples"></div><div id="answer" aria-live="polite"></div></section>
+<section id="live" hidden><h2>Ce que la boutique demande à Cassandra</h2><p class="soft">Cherche un produit dans un autre onglet : les lectures apparaissent ici.</p><div id="journal" class="gap"></div></section>
+</main>
+<script>
+{
+const $=id=>document.getElementById(id), el=(t,c,...k)=>{const e=document.createElement(t);if(c)e.className=c;e.append(...k.filter(x=>x!=null));return e};
+const get=async(p,q={})=>{const r=await fetch(p+'?'+new URLSearchParams(q)).catch(()=>{throw Error('Le serveur ne répond plus. Relance l’application.')}), d=await r.json();if(!r.ok)throw Error(d.error);return d;};
+const fail=e=>{$('error').hidden=!e;$('error').textContent=e?e.message:'';};
+const KIND={partition_key:'clé de partition',clustering:'clé de tri',static:'statique',regular:'colonne'};
+const EXAMPLES=[['Offres d’un produit','SELECT shop, price, in_stock, fair_price FROM offers_by_product WHERE product_id = \'used:hp-840g8-i5-11-16-256-ssd\''],['Un morceau du rayon gants','SELECT product_id, name, brand FROM products_by_category WHERE category = \'gloves\' AND bucket = 0'],['PC de la marque HP','SELECT name FROM products_by_brand WHERE category = \'laptop\' AND brand = \'HP\''],['Compter les offres','SELECT count(*) FROM offers_by_product'],['Requête refusée','SELECT name FROM offers_by_product WHERE price < 2000']];
+let S, timer, turn=0, asked=0;
+const nodes=l=>$('nodes').replaceChildren(...l.map((n,i)=>el('span',n.up?'':'down',`Nœud ${i+1} : ${n.up?'actif':'arrêté'}`)));
+function grid(d,pick){ if(!d.rows.length) return el('p','soft','Aucune ligne.');
+  return el('div','scroll',el('table','',el('thead','',el('tr','',...d.columns.map(c=>el('th','',c)))),el('tbody','',...d.rows.map(r=>{const tr=el('tr','',...r.map((v,i)=>{if(pick&&!i){const b=el('button','',v);b.type='button';b.onclick=e=>{e.stopPropagation();pick(r)};return el('td','',b);}return el('td','',v==null?el('i','','vide'):v);}));if(pick){tr.className='pick';tr.onclick=()=>pick(r);}return tr;})))); }
+const summary=d=>`${d.rows.length}${d.more?' premières':''} ligne${d.rows.length>1?'s':''}${d.ms!=null?`, en ${String(d.ms).replace('.',',')} ms`:''}`;
+async function open(name){
+  const t=S.tables.find(x=>x.name===name), mine=++turn, box=$('table'), of=k=>t.columns.filter(c=>c.kind===k);
+  for(const b of $('names').children) b.setAttribute('aria-pressed',b.dataset.t===name);
+  const keys=el('div','keys',el('div','p',el('small','','Clé de partition : où sont rangées les lignes'),of('partition_key').map(c=>c.name).join(' + ')),of('clustering').length?el('div','c',el('small','','Clé de tri : leur ordre dans la partition'),of('clustering').map(c=>c.name+(c.order==='desc'?' (récent d’abord)':'')).join(' puis ')):null);
+  const cols=el('details','',el('summary','',`${t.columns.length} colonnes`),grid({columns:['colonne','type','rôle'],rows:t.columns.map(c=>[c.name,c.type,KIND[c.kind]])}));
+  const parts=el('div','',el('p','soft','Lecture…')), rows=el('div');
+  box.replaceChildren(el('h2','',t.question||t.name),el('p','mono soft',`${S.keyspace}.${t.name}`),keys,cols,el('details','',el('summary','','Schéma CQL complet'),el('pre','',t.cql)),el('h3','','1. Choisis une partition'),parts,rows);
+  try{ const d=await get('/api/base/partitions',{table:name}); if(mine!==turn) return; fail();
+    const show=async r=>{ const v=Object.fromEntries(of('partition_key').map((c,i)=>[c.name,r[i]]));
+      try{const x=await get('/api/base/rows',{table:name,...v}); if(mine!==turn) return; fail(); rows.replaceChildren(el('h3','',`2. Ses lignes : ${summary(x)}`),el('pre','',x.cql),el('div','gap',grid(x))); rows.scrollIntoView({block:'nearest'});}catch(e){fail(e);} };
+    parts.replaceChildren(el('p','soft',`${d.rows.length}${d.more?' premières':''} partitions. Leur ordre suit le token, un nombre calculé depuis la clé qui décide du nœud.`),el('div','gap',grid(d,show))); parts.querySelector('.scroll')&&(parts.querySelector('.scroll').style.maxHeight='260px'); if(d.rows[0]) show(d.rows[0]);
+  }catch(e){ if(mine===turn) fail(e); }
+}
+async function ask(){ const q=$('q').value.trim(); if(!q) return; const mine=++asked; $('answer').replaceChildren(el('p','soft gap','Lecture…'));
+  try{ const d=await get('/api/base/select',{q}); if(mine!==asked) return; fail(); $('answer').replaceChildren(d.refused?el('div','gap',el('p','bad','Cassandra refuse : '+d.refused)):el('div','',el('h3','',summary(d)),grid(d))); }
+  catch(e){ if(mine===asked) $('answer').replaceChildren(el('p','bad gap',e.message)); } }
+async function journal(){ try{ const {journal:j,nodes:l}=await get('/api/base/journal'); fail(); nodes(l);
+  $('journal').replaceChildren(j.length?grid({columns:['heure','requête CQL','partitions lues','lignes','durée'],rows:j.map(x=>[x.at,x.cql,x.queries,x.rows,String(x.ms).replace('.',',')+' ms'].map(String))}):el('p','soft','Aucune lecture pour l’instant.')); }catch(e){fail(e);} }
+function view(v){ clearInterval(timer); for(const b of $('views').children){b.setAttribute('aria-pressed',b.dataset.v===v);$(b.dataset.v).hidden=b.dataset.v!==v;} window.history.replaceState(null,'','#'+v); if(v==='live'){journal();timer=setInterval(journal,2000);} }
+for(const b of $('views').children) b.onclick=()=>view(b.dataset.v);
+$('ask').onsubmit=e=>{e.preventDefault();ask();}; $('q').onkeydown=e=>{if(e.key==='Enter'&&(e.ctrlKey||e.metaKey)){e.preventDefault();ask();}};
+$('q').value=EXAMPLES[0][1]; $('examples').append(...EXAMPLES.map(([t,q])=>{const b=el('button','chip',t);b.type='button';b.onclick=()=>{$('q').value=q;ask();};return b;}));
+const start=location.hash.slice(1); view(['tables','cql','live'].includes(start)?start:'tables');
+const load=()=>get('/api/base').then(d=>{ fail(); $('names').replaceChildren(); S=d; nodes(d.nodes); $('facts').textContent=`Cassandra ${d.version}, datacenter ${d.datacenter}, keyspace ${d.keyspace}, réplication ${d.replication.replace(/^.*?, /,'')}`;
+  $('names').append(...d.tables.map(t=>{const b=el('button','',el('b','',t.name),el('span','',t.question));b.type='button';b.dataset.t=t.name;b.onclick=()=>open(t.name);return b;})); open(d.tables[0].name);
+}).catch(e=>{$('facts').textContent='Non connectée';fail(e);setTimeout(load,3000);});
+load(); setInterval(()=>{if(S&&!document.hidden)get('/api/base/journal').then(d=>nodes(d.nodes)).catch(()=>{});},4000);
+}
+</script>
+</body>
+</html>

@@ -13,6 +13,8 @@ services:
       MAX_HEAP_SIZE: 512M          # Java memory; the default would be far larger
       HEAP_NEWSIZE: 128M
     mem_limit: 1200m
+    stop_grace_period: 1m
+    restart: on-failure:5       # a crash restarts it; docker stop does not
     volumes:
       - cassandra_data:/var/lib/cassandra
 volumes:

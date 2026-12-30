@@ -11,7 +11,8 @@ import http.server
 ROOT = pathlib.Path(__file__).parents[1]
 sys.path[:0] = [str(ROOT / "app"), str(ROOT / "search"), str(ROOT / "collector")]
 from catalog import product  # noqa: E402
-from server import answer, handler, options  # noqa: E402
+from server import answer, explore, handler, options  # noqa: E402
+from cassandra import OperationTimedOut  # noqa: E402
 import jumia  # noqa: E402
 
 
@@ -25,6 +26,33 @@ SHELF = [
     product("c", "laptop", [offer("MSI Modern 14 Intel Core i5-1334U/16GB DDR4/512GB SSD/14\"", 9000, "nextlevelpc", True),
                             offer("MSI Modern 14 i5-1334U 16GB 512GB SSD", 8500, "ultrapc", False)]),
 ]
+
+
+class Store:
+    """Stands for Cassandra. What it holds may change, or it may stop answering."""
+    def __init__(self, products):
+        self.products, self.day, self.down = list(products), "2026-12-24", False
+
+    def shelf(self, *categories):
+        return [p for p in self.everything() if p["category"] in categories]
+
+    def everything(self):
+        if self.down:
+            raise OperationTimedOut("stopped")
+        return list(self.products)
+
+
+def serve(test, store):
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), handler(store))
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    test.addCleanup(server.server_close)
+    test.addCleanup(server.shutdown)
+    return f"http://127.0.0.1:{server.server_port}"
+
+
+def get(url):
+    with urllib.request.urlopen(url) as r:
+        return json.load(r)
 
 
 class Form(unittest.TestCase):
@@ -72,18 +100,37 @@ class Form(unittest.TestCase):
         self.assertIn(["femme", 1], o["gloves"]["fields"]["audience"])
 
     def test_wrong_values_give_400(self):
-        server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), handler(SHELF, "test"))
-        threading.Thread(target=server.serve_forever, daemon=True).start()
-        base = f"http://127.0.0.1:{server.server_port}"
+        base = serve(self, Store(SHELF))
         for bad in ("max_price=abc", "max_price=-5", "category=xyz", "usage=xyz", "hack=1", "sort=x", "page=0", "page=a", "screen=nan"):
             with self.assertRaises(urllib.error.HTTPError) as e:
                 urllib.request.urlopen(f"{base}/api/search?{bad}")
             self.assertEqual(e.exception.code, 400, bad)
             e.exception.close()
-        with urllib.request.urlopen(f"{base}/api/search?category=gloves") as r:
-            self.assertEqual(len(json.load(r)["results"]), 2)
-        server.shutdown()
-        server.server_close()
+        self.assertEqual(len(get(f"{base}/api/search?category=gloves")["results"]), 2)
+
+    def test_every_search_reads_again(self):
+        store = Store(SHELF)
+        base = serve(self, store)
+        price = lambda: [r["offers"][0]["price"] for r in get(f"{base}/api/search?category=gloves&text=ski")["results"]]
+        self.assertEqual(price(), [99])
+        store.products[1] = product("b", "gloves", [offer("Gants de ski enfant bleu", 55)], "WEDZE", {"audience": "enfant"})
+        self.assertEqual(price(), [55])
+
+    def test_no_answer_without_cassandra(self):
+        store = Store(SHELF)
+        base = serve(self, store)
+        get(f"{base}/api/options")
+        store.down = True
+        for page in ("options", "search?category=gloves", "product?id=b"):
+            with self.assertRaises(urllib.error.HTTPError) as e:
+                urllib.request.urlopen(f"{base}/api/{page}")
+            self.assertEqual(e.exception.code, 503, page)
+            e.exception.close()
+
+    def test_database_page_only_reads(self):
+        for q in ("DROP TABLE offers_by_product", "TRUNCATE offers_by_product", "SELECT * FROM a; DROP TABLE a", "UPDATE a SET b=1", "", "selection"):
+            with self.assertRaises(ValueError, msg=q):
+                explore.select(None, q)  # refused before reaching Cassandra
 
     def test_phone_specs_and_colours(self):
         from match import phone_key, phone_specs

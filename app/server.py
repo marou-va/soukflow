@@ -1,7 +1,7 @@
 """Search form in the browser. Standard library only: nothing to install.
 
-Usage: python app/server.py [--files]    then open http://localhost:8000
-Without --files, products come from Cassandra.
+Usage: python start.py (starts Cassandra too), or python app/server.py if Cassandra already runs.
+Every search, product sheet and count is read from Cassandra at that moment.
 """
 import collections
 import http.server
@@ -9,11 +9,14 @@ import json
 import pathlib
 import re
 import sys
+import time
 import urllib.parse
 
 ROOT = pathlib.Path(__file__).parents[1]
-sys.path[:0] = [str(ROOT / "search")]
-from catalog import COMPUTING, from_cassandra, from_files  # noqa: E402
+sys.path[:0] = [str(ROOT / "search"), str(ROOT / "db")]
+import explore  # noqa: E402
+from live import DOWN  # noqa: E402
+from catalog import COMPUTING  # noqa: E402
 from match import normalise  # noqa: E402
 from advise import better, facets, histogram, picks, pros_cons, similar, ways_out  # noqa: E402
 from search import NEEDS, blank, capacity, cpu_name, price_verdict, rank  # noqa: E402
@@ -36,8 +39,7 @@ FIELDS = {"laptop": COMPUTER, "mini_pc": ("brand", "ram", "storage"), "portable_
 OTHER = ("audience", "activity", "brand")
 NUMBERS, FLAGS = {"min_price", "max_price", "ram", "storage", "screen"}, {"light", "touch", "cheap", "available"}
 PAGE = 12
-DAY = max((f.stem[-10:] for f in (ROOT / "data").glob("*_20*.jsonl")), default="")  # last collection
-DAY = "/".join(reversed(DAY.split("-")))
+PAGES = {"/": "index.html", "/base": "base.html"}
 SORTS = {"best": None, "cheap": lambda r: r["product"]["price"], "dear": lambda r: -r["product"]["price"],
          "deal": lambda r: r["product"]["price"] / r["product"]["fair"]["fair"] if r["product"]["fair"] else 9,
          "rating": lambda r: -(r["product"].get("rating") or 0)}
@@ -168,30 +170,72 @@ def answer(params, products):
             "results": [card(r["product"], r["broken"]) for r in shown]}
 
 
-def handler(products, source):
-    reader = Reader(products)
+def handler(store):
+    """store: db/live.py, which reads Cassandra at every call. The tests give a small one."""
+    known = {"reader": None, "category": {}}  # words of the catalogue, to understand sentences; never used to answer
+
+    def everything():
+        products = store.everything()
+        known["reader"], known["category"] = Reader(products), {p["id"]: p["category"] for p in products}
+        return products
+
+    def reply(path, params):
+        if path == "/api/options":
+            products = everything()
+            return {"total": len(products), "day": "/".join(reversed(store.day.split("-"))), "categories": options(products)}
+        if path == "/api/search":
+            category = params.get("category", "laptop")
+            return answer(params, store.shelf(category) if category in LABELS else [])
+        if path == "/api/understand":
+            if not known["reader"]:
+                everything()
+            return known["reader"].read(params.get("q", ""), params.get("category"))
+        if path == "/api/product":
+            if params.get("id") not in known["category"]:
+                everything()  # loaded in Cassandra after the page was opened
+            category = known["category"].get(params.get("id"))
+            return detail(params.get("id"), store.shelf(category) if category else [])
+        if path == "/api/base":
+            return {**explore.schema(store.session), "nodes": store.nodes()}
+        if path == "/api/base/partitions":
+            return explore.partitions(store.session, params.get("table"))
+        if path == "/api/base/rows":
+            return explore.rows(store.session, params.pop("table", None), params)
+        if path == "/api/base/select":
+            return explore.select(store.session, params.get("q", ""))
+        if path == "/api/base/journal":
+            nodes = store.nodes()
+            with store.lock:
+                return {"journal": list(store.journal), "nodes": nodes}
+        return None
 
     class Handler(http.server.BaseHTTPRequestHandler):
         def do_GET(self):
             url = urllib.parse.urlsplit(self.path)
             status, kind = 200, "application/json"
-            if url.path == "/":
-                body, kind = (ROOT / "app" / "index.html").read_bytes(), "text/html"
-            elif url.path == "/api/options":
-                body = {"source": source, "total": len(products), "day": DAY, "categories": options(products)}
-            elif url.path in ("/api/search", "/api/understand", "/api/product"):
-                params = dict(urllib.parse.parse_qsl(url.query))
+            if url.path in PAGES:
+                body, kind = (ROOT / "app" / PAGES[url.path]).read_bytes(), "text/html"
+            else:
+                start = time.perf_counter()
                 try:
-                    body = answer(params, products) if url.path == "/api/search" else detail(params.get("id"), products) if url.path == "/api/product" \
-                        else reader.read(params.get("q", ""), params.get("category"))
+                    body = reply(url.path, dict(urllib.parse.parse_qsl(url.query)))
+                    if body is None:
+                        status, body = 404, {"error": "Page inconnue"}
+                    elif url.path in ("/api/search", "/api/product"):
+                        body["read"] = {"at": time.strftime("%H:%M:%S"), "ms": round(1000 * (time.perf_counter() - start))}
                 except ValueError as e:
                     status, body = 400, {"error": f"Valeur incorrecte : {e}"}
-            else:
-                status, body = 404, {"error": "Page inconnue"}
+                except DOWN as e:  # no copy of the data takes over: without Cassandra there is no answer
+                    print("Cassandra:", type(e).__name__, str(e)[:200], flush=True)
+                    status, body = 503, {"error": "Cassandra ne répond pas. Nouvel essai automatique"}
+                except Exception as e:  # a bug must give a message, not a cut connection
+                    print("Erreur:", type(e).__name__, str(e)[:300], flush=True)
+                    status, body = 500, {"error": "Erreur interne. Le détail est dans la fenêtre de l’application"}
             body = body if isinstance(body, bytes) else json.dumps(body, ensure_ascii=False).encode()
             self.send_response(status)
             self.send_header("Content-Type", f"{kind}; charset=utf-8")
             self.send_header("Content-Length", str(len(body)))
+            self.send_header("Cache-Control", "no-store")
             self.end_headers()
             self.wfile.write(body)
 
@@ -202,13 +246,20 @@ def handler(products, source):
 
 def main():
     sys.stdout.reconfigure(encoding="utf-8")
-    offline = "--files" in sys.argv
-    products = from_files() if offline else from_cassandra()
-    source = "fichiers" if offline else "Cassandra"
-    if not products:
-        sys.exit("Aucun produit. Lance d'abord : python collector/listings.py (voir README.md)")
-    print(f"{len(products)} produits lus depuis {source}. Ouvre http://localhost:8000 (Ctrl+C pour arrêter)", flush=True)
-    http.server.ThreadingHTTPServer(("127.0.0.1", 8000), handler(products, source)).serve_forever()
+    from live import Live
+    from connection import answers
+    if answers(8000):  # Windows would let two servers share the port, and the old one could answer
+        sys.exit("Le port 8000 est déjà utilisé : SoukFlow tourne déjà, ou un autre programme l'occupe.")
+    store = Live()
+    try:
+        n = len(store.everything())
+        if not n:
+            sys.exit("Cassandra est vide. Lance : python collector/listings.py puis python db/reload.py (voir README.md)")
+        print(f"{n} produits dans Cassandra, lus en direct à chaque recherche.")
+    except DOWN:  # start anyway: the page waits and works as soon as Cassandra answers
+        print("Cassandra ne répond pas encore. Si elle est arrêtée : python start.py")
+    print("Boutique : http://localhost:8000\nBase de données : http://localhost:8000/base\nCtrl+C pour arrêter", flush=True)
+    http.server.ThreadingHTTPServer(("127.0.0.1", 8000), handler(store)).serve_forever()
 
 
 if __name__ == "__main__":

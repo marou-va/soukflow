@@ -1,39 +1,55 @@
-"""Rebuild the product tables from the latest file of each shop, after a change of the matching rules.
+"""Bring the product tables in line with the latest file of each shop, without ever emptying the shop.
 
-When a rule changes, a product may get a new product_id: its old row would stay beside
-the new one. The price history is kept: its key is the shop's own offer number.
+New rows are written first, then the rows that no file contains are deleted. If it stops half-way, the shop
+still has its products and a second run finishes the work. The price history is kept: its key is the shop's own offer number.
 """
 import json
 import pathlib
-from decimal import Decimal
 
 from cassandra.concurrent import execute_concurrent
 
 from connection import open_cluster
-from load import latest_files, main
+from load import keys, latest_files, main
+from prices import save
 
-TABLES = ("products_by_category", "products_by_brand", "offers_by_product")
-files = latest_files("data")
-if not files:
-    raise SystemExit("No data file: tables left as they are.")
-cluster = open_cluster()
-session = cluster.connect("soukflow")
-for t in TABLES:
-    session.execute(f"TRUNCATE {t}", timeout=60)
-cluster.shutdown()
-for f in files:
-    print(f.name, end=": ", flush=True)
-    main(f)
+ROOT = pathlib.Path(__file__).parents[1]
+KEYS = {"products_by_category": ("category", "bucket", "product_id"), "products_by_brand": ("category", "brand", "product_id"),
+        "offers_by_product": ("product_id", "shop", "offer_id")}
 
-estimates = pathlib.Path("data/fair_prices.json")
-if estimates.exists():
+
+def clean(session, wanted):
+    """Delete what the files no longer contain."""
+    todo = []
+    for table, columns in KEYS.items():
+        delete = session.prepare(f"DELETE FROM {table} WHERE {' AND '.join(c + '=?' for c in columns)}")
+        found = {tuple(r) for r in session.execute(f"SELECT {', '.join(columns)} FROM {table}")}
+        todo += [(delete, k) for k in found - wanted[table] if None not in k]
+    gone = session.prepare("DELETE FROM offers_by_product WHERE product_id=?")  # also removes the static estimate
+    ids = {k[0] for k in wanted["offers_by_product"]}
+    todo += [(gone, (r.product_id,)) for r in session.execute("SELECT DISTINCT product_id FROM offers_by_product") if r.product_id not in ids]
+    execute_concurrent(session, todo, concurrency=32, raise_on_first_error=True)
+    return len(todo)
+
+
+def reload():
+    files = latest_files(ROOT / "data")
+    if not files:
+        raise SystemExit("No data file: tables left as they are.")
+    wanted = {t: set() for t in KEYS}
+    for f in files:
+        print(f.name, end=": ", flush=True)
+        for r in main(f):
+            for table, key in keys(r).items():
+                wanted[table].add(key)
     cluster = open_cluster()
     session = cluster.connect("soukflow")
-    known = {r.product_id for r in session.execute("SELECT DISTINCT product_id FROM offers_by_product")}
-    save = session.prepare("UPDATE offers_by_product SET fair_price=?, fair_low=?, fair_high=? WHERE product_id=?")
-    prices = json.loads(estimates.read_text(encoding="utf-8"))["prices"]
-    # An estimate without offers would create an empty product.
-    todo = [(i, f) for i, f in prices.items() if i in known]
-    execute_concurrent(session, [(save, (*(Decimal(str(f[k])) for k in ("fair", "low", "high")), i)) for i, f in todo], concurrency=32, raise_on_first_error=True)
-    print(f"{len(todo)} fair prices loaded, {len(prices) - len(todo)} without a product")
+    print(f"{clean(session, wanted)} old rows deleted")
+    estimates = ROOT / "data" / "fair_prices.json"
+    if estimates.exists():
+        written, orphans = save(session, json.loads(estimates.read_text(encoding="utf-8"))["prices"])
+        print(f"{written} fair prices loaded, {orphans} without a product")
     cluster.shutdown()
+
+
+if __name__ == "__main__":
+    reload()

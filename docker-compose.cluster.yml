@@ -1,0 +1,48 @@
+# Three Cassandra nodes on one PC, to survive the loss of one of them. Start it with: python start.py --cluster
+# Each data is written on 3 nodes and a request needs the answer of 2 (LOCAL_QUORUM): any node may stop.
+# Separate from docker-compose.yml: its own containers and its own volumes. Do not run both, they share port 9042.
+name: soukflow-cluster
+x-node: &node
+  image: cassandra:5.0
+  mem_limit: 950m
+  stop_grace_period: 1m            # time to write everything on disk before stopping
+  restart: on-failure:5            # a crash restarts the node; docker stop or docker kill does not
+  healthcheck:                     # the port opens only when the node is ready; nodetool would start a second Java each time
+    test: ["CMD", "bash", "-c", "exec 3<>/dev/tcp/127.0.0.1/9042"]
+    interval: 5s
+    timeout: 3s
+    retries: 60
+x-env: &env
+  CASSANDRA_CLUSTER_NAME: soukflow-cluster
+  CASSANDRA_DC: dc1
+  CASSANDRA_ENDPOINT_SNITCH: GossipingPropertyFileSnitch
+  CASSANDRA_SEEDS: 10.77.0.11
+  MAX_HEAP_SIZE: 384M
+  HEAP_NEWSIZE: 96M
+  MALLOC_ARENA_MAX: "2"
+services:
+  node1:
+    <<: *node
+    container_name: soukflow-node1
+    environment: {<<: *env, CASSANDRA_RACK: rack1}
+    ports: ["127.0.0.1:9042:9042"]
+    volumes: ["node1:/var/lib/cassandra"]
+    networks: {ring: {ipv4_address: 10.77.0.11}}
+  node2:
+    <<: *node
+    container_name: soukflow-node2
+    environment: {<<: *env, CASSANDRA_RACK: rack2}
+    ports: ["127.0.0.1:9043:9042"]
+    volumes: ["node2:/var/lib/cassandra"]
+    networks: {ring: {ipv4_address: 10.77.0.12}}
+  node3:
+    <<: *node
+    container_name: soukflow-node3
+    environment: {<<: *env, CASSANDRA_RACK: rack3}
+    ports: ["127.0.0.1:9044:9042"]
+    volumes: ["node3:/var/lib/cassandra"]
+    networks: {ring: {ipv4_address: 10.77.0.13}}
+networks:
+  ring:
+    ipam: {config: [{subnet: 10.77.0.0/24}]}
+volumes: {node1: , node2: , node3: }

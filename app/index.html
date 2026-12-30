@@ -116,7 +116,7 @@ dialog{border:0;padding:24px;background:var(--bg);color:var(--ink)}dialog::backd
   <p id="heard" hidden></p><div id="active"></div><div id="note" hidden></div>
   <section id="picks" hidden></section><ol id="results"></ol>
   <div class="end"><button class="btn" id="next" type="button" hidden>Voir plus de produits</button></div>
-  <p class="small" id="source" style="margin-top:28px"></p>
+  <p class="small" id="live" style="margin-top:28px"></p><p class="small" id="source"></p>
 </section>
 </main></div>
 <div id="tray" hidden><div class="wrap"><p id="picked" aria-live="polite"></p><div><button class="btn" id="clear" type="button">Vider</button><button class="btn full" id="compare" type="button">Comparer</button></div></div></div>
@@ -211,9 +211,9 @@ function showPicks(P){ $('picks').hidden=!P||!P.length; if(!P||!P.length) return
   $('picks').replaceChildren(el('h3','',P.length===3?'Trois choix à regarder d’abord':'Deux choix à regarder d’abord'),ol); }
 async function get(path,q){ const r=await fetch(path+'?'+new URLSearchParams(q)), d=await r.json(); if(!r.ok) throw Error(d.error); return d; }
 async function detail(id){
-  const box=$('sheet'); let r; try{r=await get('/api/product',{id});}catch(e){r=null;}
+  const box=$('sheet'); let r; let why; try{r=await get('/api/product',{id});}catch(e){r=null;why=/Cassandra/.test(e.message)?'Cassandra ne répond pas. Ferme cette fiche et rouvre-la dans quelques secondes.':/fetch/i.test(e.message)?'Le serveur ne répond plus. Relance l’application, puis recharge la page.':e.message;}
   const close=btn('btn','Fermer',()=>box.close());
-  if(!r) box.replaceChildren(el('div','head',Object.assign(el('h2','','Fiche indisponible'),{id:'st'}),close),el('p','','Le serveur ne répond plus. Relance l’application, puis recharge la page.'));
+  if(!r) box.replaceChildren(el('div','head',Object.assign(el('h2','','Fiche indisponible'),{id:'st'}),close),el('p','',why));
   else{
     const mini=(q,gain)=>{const b=btn('row','',()=>detail(q.id)); b.replaceChildren(el('span','',q.title),el('b','',mad(price(q))),el('small','',line(q)||(q.rating?`${String(q.rating).replace('.',',')} / 5`:''),gain?el('em','',` ${num(price(r)-price(q))} MAD de moins`):'')); return b;};
     const facts=el('dl','',...r.facts.flatMap(([k,v])=>[el('dt','',k),el('dd','',cap(v))])), body=[
@@ -249,7 +249,8 @@ async function run(o={}){
   active(); document.body.classList.add('load');
   let d; try{d=await get('/api/search',{...q,page});}catch(e){d={fail:e.message};}
   if(mine!==turn) return; document.body.classList.remove('load');
-  if(d.fail){$('title').textContent='Recherche impossible';note(/fetch/i.test(d.fail)?'Le serveur ne répond plus. Relance l’application, puis recharge la page.':d.fail);$('results').replaceChildren();$('next').hidden=$('picks').hidden=true;return;}
+  if(d.fail){$('live').textContent='';if(/Cassandra/.test(d.fail)&&!o.add)setTimeout(()=>{if(mine===turn)run({...o,push:false});},4000);$('title').textContent='Recherche impossible';note(/fetch/i.test(d.fail)?'Le serveur ne répond plus. Relance l’application, puis recharge la page.':d.fail);$('results').replaceChildren();$('next').hidden=$('picks').hidden=true;return;}
+  $('live').replaceChildren(`Lu en direct dans Cassandra à ${d.read.at}, en ${num(d.read.ms)} ms. `,Object.assign(el('a','','Voir la base de données'),{href:'/base',style:'color:var(--act)'}));
   $('next').hidden=!d.more; const cards=d.results.map(card);
   if(o.add){$('results').append(...cards);cards[0]?.querySelector('button').focus();return;}
   $('results').replaceChildren(...cards); count(d.facets); histo(d.prices); showPicks(d.picks);
@@ -259,7 +260,7 @@ async function run(o={}){
 }
 function choose(c,v={},o={push:true}){cat=c;S={...v};drop();build();sync();return run(o);}
 async function ask(text){
-  text=text.trim(); if(!text) return; $('q').value=text; let r; try{r=await get('/api/understand',{q:text,category:cat});}catch(e){note('Le serveur ne répond plus. Relance l’application, puis recharge la page.');return;}
+  text=text.trim(); if(!text) return; $('q').value=text; let r; try{r=await get('/api/understand',{q:text,category:cat});}catch(e){note(/fetch/i.test(e.message)?'Le serveur ne répond plus. Relance l’application, puis recharge la page.':e.message);return;}
   const quote=a=>a.map(x=>`« ${x} »`).join(', ');
   if(r.unsure){ $('heard').hidden=true; note((r.ignored.length?`Je n’ai pas trouvé ${quote(r.ignored)} dans le catalogue.`:'Je n’ai pas reconnu de produit dans ta phrase.')+' Nomme un type de produit, par exemple :',...['PC portable','téléphone','veste','chaussures','vélo'].map(t=>btn('chip',t,()=>ask(t)))); $('list').scrollIntoView({block:'nearest'}); return; }
   const name=cats[r.category].label.replace(/^(?!PC)./,c=>c.toLowerCase()), soft=(k,x)=>['usage','audience','condition'].includes(k)?say(k,x).toLowerCase():say(k,x);
@@ -279,11 +280,12 @@ for(const d of document.querySelectorAll('dialog')) d.addEventListener('click',e
 function fromUrl(){ const v=Object.fromEntries(new URLSearchParams(location.search)), c=cats[v.category]?v.category:'laptop', sort=v.sort; for(const k of ['category','sort','page']) delete v[k];
   cat=c; S=v; build(); $('sort').value=sort&&[...$('sort').options].some(o=>o.value===sort)?sort:'best'; sync(); run(); }
 addEventListener('popstate',fromUrl);
-fetch('/api/options').then(r=>r.json()).then(d=>{
+const boot=()=>fetch('/api/options').then(async r=>{const d=await r.json();if(!r.ok)throw Error(d.error);return d;}).then(d=>{
   cats=d.categories; $('source').textContent=`${num(d.total)} produits de boutiques marocaines. Prix relevés le ${d.day} : vérifie-les dans la boutique avant d’acheter.`;
   $('groups').append(...[...new Set(Object.values(cats).map(c=>c.group))].map(g=>btn('',g,()=>choose(Object.keys(cats).find(k=>cats[k].group===g)))));
   fromUrl();
-}).catch(()=>{$('title').textContent='Le serveur ne répond pas';note('Relance l’application, puis recharge la page.');});
+}).catch(e=>{const down=/Cassandra/.test(e.message);$('title').textContent=down?'Base de données arrêtée':'Le serveur ne répond pas';note(down?e.message+'.':'Relance l’application, puis recharge la page.');if(down)setTimeout(boot,4000);});
+boot();
 }
 </script>
 </body>

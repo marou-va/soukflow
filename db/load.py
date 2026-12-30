@@ -78,6 +78,17 @@ def latest_files(folder):
     return [last[shop] for shop in sorted(last)]
 
 
+def brand_of(r):
+    # Jumia puts "RENEWED" as the brand
+    return ((features(r["name"])["brand"] if r["category"] in COMPUTING else None) or r["brand"] or "unknown").upper()
+
+
+def keys(r):
+    """Where this offer is stored: its full key in each product table."""
+    pid, c = product_id(r), category(r)
+    return {"products_by_category": (c, bucket(pid), pid), "products_by_brand": (c, brand_of(r), pid), "offers_by_product": (pid, r["shop"], r["offer_id"])}
+
+
 def main(path):
     with open(path, encoding="utf-8") as f:
         rows = [json.loads(line) for line in f]
@@ -91,7 +102,7 @@ def main(path):
     for r in rows:
         pid, price, day = product_id(r), Decimal(r["price"]), dt.date.fromisoformat(r["day"])
         f, c = features(r["name"]), category(r)
-        b = ((f["brand"] if r["category"] in COMPUTING else None) or r["brand"] or "unknown").upper()  # Jumia puts "RENEWED" as the brand
+        b = brand_of(r)
         stock = UNSET_VALUE if r["in_stock"] is None else r["in_stock"]  # unknown: write nothing
         todo += [(cat, (c, bucket(pid), pid, r["name"], b, r["specs"])), (brand, (c, b, pid, r["name"])),
                  (offer, (pid, r["shop"], r["offer_id"], r["name"], f["condition"], price, stock, r["url"], day)),
@@ -100,6 +111,7 @@ def main(path):
     execute_concurrent(s, todo, concurrency=32, raise_on_first_error=True)
     print(f"{len(rows)} products loaded")
     cluster.shutdown()
+    return rows
 
 
 if __name__ == "__main__":

@@ -26,8 +26,8 @@ from sklearn.pipeline import make_pipeline
 from sklearn.preprocessing import StandardScaler
 
 ROOT = pathlib.Path(__file__).parents[1]
-sys.path[:0] = [str(ROOT / "search")]
-from catalog import from_files  # noqa: E402
+sys.path[:0] = [str(ROOT / "search"), str(ROOT / "db")]
+from catalog import from_cassandra  # noqa: E402
 from match import normalise  # noqa: E402
 
 OUT = ROOT / "data" / "fair_prices.json"
@@ -123,7 +123,7 @@ def errors(y, predicted):
 
 def main():
     sys.stdout.reconfigure(encoding="utf-8")
-    laptops = [p for p in from_files() if p["category"] == "laptop"]
+    laptops = sorted(from_cassandra(("laptop",)), key=lambda p: p["id"])  # fixed order: same data, same result
     kept = sorted((p for p in laptops if usable(p)), key=lambda p: p["id"])
     X = np.array([row(p) for p in kept], dtype=float)
     y = np.log([price(p) for p in kept])  # log: 500 MAD matters more on 2,000 than on 20,000
@@ -176,6 +176,11 @@ def main():
     OUT.write_text(json.dumps({"model": best, "laptops": len(kept), "configurations": len(set(groups)), "errors": report, "gain_interval": gains,
                                "coverage": float(np.mean(inside)), "importance": [[k, float(v)] for k, v in ranked], "prices": out},
                               ensure_ascii=False, indent=1), encoding="utf-8")
+    from connection import open_cluster
+    from prices import save
+    cluster = open_cluster()
+    print(f"{save(cluster.connect('soukflow'), out)[0]} estimates written in Cassandra")
+    cluster.shutdown()
     names = {p["id"]: p for p in kept}
     for title, sign in (("Cheapest for their specifications", 1), ("Most expensive for their specifications", -1)):
         print("\n" + title)

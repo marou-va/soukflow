@@ -41,30 +41,17 @@ def product(pid, category, offers, brand="", specs=None, fair=None):
 
 
 def from_cassandra(categories=CATEGORIES):
-    """Two reads: the products of the category, then the offers of each product."""
-    from connection import open_cluster
-    cluster = open_cluster()
-    s = cluster.connect("soukflow")
-    by_category = s.prepare("SELECT product_id, brand, specs FROM products_by_category WHERE category=? AND bucket=?")
-    by_product = s.prepare("SELECT shop, name, price, in_stock, url, fair_price, fair_low, fair_high FROM offers_by_product WHERE product_id=?")
-    out = []
-    for c in categories:
-        # One query per bucket, sent together: that is the price of splitting a category.
-        waiting = [s.execute_async(by_category, (c, b)) for b in range(BUCKETS)]
-        found = [r for w in waiting for r in w.result()]
-        waiting = [(p, s.execute_async(by_product, (p.product_id,))) for p in found]
-        for p, w in waiting:
-            rows = list(w.result())  # static columns: the same estimate on every row of the partition
-            f = rows[0]
-            fair = {"fair": float(f.fair_price), "low": float(f.fair_low), "high": float(f.fair_high)} if f.fair_price else None
-            offers = [{"shop": r.shop, "name": r.name, "price": float(r.price), "in_stock": r.in_stock, "url": r.url} for r in rows]
-            out.append(product(p.product_id, c, offers, p.brand, p.specs, fair))
-    cluster.shutdown()
-    return out
+    """One reading of Cassandra, for the scripts. The application keeps its connection and reads at each request."""
+    from live import Live
+    live = Live()
+    try:
+        return live.shelf(*categories)
+    finally:
+        live.close()
 
 
 def from_files():
-    """Same result without Cassandra, from the latest file of each shop."""
+    """The collected files, before loading. Only to check that Cassandra lost nothing, never to answer a search."""
     from load import category, latest_files, product_id
     groups = collections.defaultdict(list)
     for latest in latest_files(ROOT / "data"):

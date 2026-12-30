@@ -1,6 +1,6 @@
 """Search in plain French or English, then rank and explain.
 
-Usage: python search/search.py "PC portable léger pour coder, moins de 4000 DH" [--files]
+Usage: python search/search.py "PC portable léger pour coder, moins de 4000 DH"
 
 1. Understand: turn the sentence into constraints and a usage.
 2. Filter: budget, RAM, brand... are strict. If nothing fits, say so and show the closest.
@@ -11,7 +11,7 @@ import math
 import re
 import sys
 
-from catalog import COMPUTING, from_cassandra, from_files
+from catalog import COMPUTING, from_cassandra
 from match import features, normalise
 
 USAGES = {  # words -> usage
@@ -237,10 +237,10 @@ def rank(w, products, top=None):
 
 def main():
     sys.stdout.reconfigure(encoding="utf-8")
-    args = [a for a in sys.argv[1:] if a != "--files"]
+    args = sys.argv[1:]
     if not args:
         sys.exit(__doc__)
-    w, exact, results = search(" ".join(args), from_files() if "--files" in sys.argv else from_cassandra())
+    w, exact, results = search(" ".join(args), from_cassandra())
     print("Compris :", {k: v for k, v in w.items() if v and k != "query"})
     if not exact:
         print("Aucun produit ne respecte tout. Voici les plus proches :")
