@@ -24,7 +24,7 @@ Mesures : 198 PC en validation croisée, chaque configuration étant estimée sa
 
 ## Comment ça marche
 ```mermaid
-flowchart LR
+flowchart TD
   A[Boutiques] -->|collecte lente| B[Rapprochement des offres]
   B --> C[(Cassandra<br/>1 ou 3 nœuds)]
   C <-->|lit les PC, écrit les prix habituels| D[Modèle de prix]
