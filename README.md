@@ -1,21 +1,43 @@
 # SoukFlow
 
 Décrire un produit en une phrase, comparer les prix de boutiques marocaines et savoir si un prix est habituel.
-Projet académique NoSQL : **Apache Cassandra** (base orientée colonnes) et **machine learning**.
+Projet académique : **Apache Cassandra** (base NoSQL orientée colonnes) et **machine learning** (scikit-learn).
+
+![Recherche d'un PC pour programmer à moins de 5 000 MAD : trois choix expliqués et prix habituel estimé](docs/boutique.png)
+
+## Résultats
+| Question | SoukFlow | Point de comparaison |
+|---|---|---|
+| De combien se trompe l'estimation du prix d'un PC ? | **17,3 %** en moyenne | 40,2 % avec le prix médian |
+| La recherche trouve-t-elle de bons produits ? | **97 %** de bons résultats dans les 3 premiers | 47 % avec de simples mots-clés |
+| Et si un nœud Cassandra sur trois tombe ? | **102 réponses justes sur 102** | Avec deux nœuds arrêtés, la boutique refuse de répondre |
+
+Mesures : 198 PC en validation croisée, chaque configuration étant estimée sans avoir été vue ; 12 phrases d'informatique ; nœuds coupés avec `docker kill` pendant les recherches.
+
+**Limites.** Les prix viennent d'un seul jour (24/12/2026) et ce sont des prix demandés, pas des prix de vente. La pertinence de la recherche a été jugée par une IA et reste à contrôler. Environ 70 % du catalogue vient de Decathlon. Les trois nœuds tournent sur le même ordinateur.
 
 ## Ce que fait l'application
 - Recherche par phrase (« pc pour coder moins de 5000 dh ») ou par filtres
 - Deux ou trois choix expliqués, et une alternative moins chère quand elle existe
-- Prix habituel d'un PC estimé par un modèle scikit-learn
+- Prix habituel d'un PC, avec une fourchette plutôt qu'un chiffre exact
 - Rapprochement des offres d'un même produit entre boutiques
 
-## Résultats du 24/12/2026
-| Mesure | Résultat | Référence |
-|---|---|---|
-| Erreur moyenne du prix estimé (198 PC, validation croisée par configuration) | 17,3 % | 40,2 % (prix médian) |
-| Précision de la recherche dans le top 3 (12 phrases d'informatique) | 97 % | 47 % (mots-clés) |
+## Comment ça marche
+```mermaid
+flowchart LR
+  A[Boutiques] -->|collecte lente| B[Rapprochement des offres]
+  B --> C[(Cassandra<br/>1 ou 3 nœuds)]
+  C <-->|lit les PC, écrit les prix habituels| D[Modèle de prix]
+  C -->|relue à chaque recherche| E[Application web]
+```
 
-Limites : prix demandés d'un seul jour ; pertinence de la recherche jugée par une IA, à contrôler ; environ 70 % du catalogue vient de Decathlon.
+- **Une table par question.** Cassandra ne fait pas de jointure : chaque table répond à une question précise, comme « qui vend ce produit ? ».
+- **Trois copies, deux réponses.** Avec trois nœuds, chaque donnée est écrite sur chacun et une lecture attend deux réponses : un nœud peut tomber sans perdre le dernier prix.
+- **Un modèle simple.** La régression Ridge a la plus faible erreur moyenne des quatre modèles essayés. L'écart avec les deux suivants reste incertain.
+
+La page `/base` montre l'intérieur de Cassandra : tables, clés, partitions et requêtes en direct.
+
+![Page Base Cassandra : tables, clé de partition, clé de tri et partitions](docs/base.png)
 
 ## Installer et lancer sur n'importe quel ordinateur
 Windows, macOS ou Linux. Cassandra est **obligatoire** : chaque recherche la lit en direct. Docker l'installe pour toi.
@@ -143,6 +165,7 @@ Chaque commande doit finir par `OK`. « skipped=1 » est normal sans les donnée
 | `ml/` | Modèle de prix |
 | `app/` | Serveur et page web |
 | `tests/` | Tests, sans réseau ni Cassandra, sauf `check_cassandra.py` et `check_failure.py` |
+| `docs/` | Captures d'écran |
 | `slides/` | Présentation, parties 1 à 7 |
 
 ## Données

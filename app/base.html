@@ -54,9 +54,9 @@ async function open(name){
   const parts=el('div','',el('p','soft','Lecture…')), rows=el('div');
   box.replaceChildren(el('h2','',t.question||t.name),el('p','mono soft',`${S.keyspace}.${t.name}`),keys,cols,el('details','',el('summary','','Schéma CQL complet'),el('pre','',t.cql)),el('h3','','1. Choisis une partition'),parts,rows);
   try{ const d=await get('/api/base/partitions',{table:name}); if(mine!==turn) return; fail();
-    const show=async r=>{ const v=Object.fromEntries(of('partition_key').map((c,i)=>[c.name,r[i]]));
-      try{const x=await get('/api/base/rows',{table:name,...v}); if(mine!==turn) return; fail(); rows.replaceChildren(el('h3','',`2. Ses lignes : ${summary(x)}`),el('pre','',x.cql),el('div','gap',grid(x))); rows.scrollIntoView({block:'nearest'});}catch(e){fail(e);} };
-    parts.replaceChildren(el('p','soft',`${d.rows.length}${d.more?' premières':''} partitions. Leur ordre suit le token, un nombre calculé depuis la clé qui décide du nœud.`),el('div','gap',grid(d,show))); parts.querySelector('.scroll')&&(parts.querySelector('.scroll').style.maxHeight='260px'); if(d.rows[0]) show(d.rows[0]);
+    const show=async (r,first)=>{ const v=Object.fromEntries(of('partition_key').map((c,i)=>[c.name,r[i]]));
+      try{const x=await get('/api/base/rows',{table:name,...v}); if(mine!==turn) return; fail(); rows.replaceChildren(el('h3','',`2. Ses lignes : ${summary(x)}`),el('pre','',x.cql),el('div','gap',grid(x))); if(first!==true) rows.scrollIntoView({block:'nearest'});}catch(e){fail(e);} };
+    parts.replaceChildren(el('p','soft',`${d.rows.length}${d.more?' premières':''} partitions. Leur ordre suit le token, un nombre calculé depuis la clé qui décide du nœud.`),el('div','gap',grid(d,show))); parts.querySelector('.scroll')&&(parts.querySelector('.scroll').style.maxHeight='260px'); if(d.rows[0]) show(d.rows[0],true);
   }catch(e){ if(mine===turn) fail(e); }
 }
 async function ask(){ const q=$('q').value.trim(); if(!q) return; const mine=++asked; $('answer').replaceChildren(el('p','soft gap','Lecture…'));
