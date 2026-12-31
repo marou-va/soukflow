@@ -1,6 +1,6 @@
-"""Estimate the fair price of a laptop from its specifications.
+"""Estimate the fair price of a laptop from its specifications, then of the other products (shelf_prices.py).
 
-    python ml/fair_price.py     -> measures the models, then writes data/fair_prices.json
+    python ml/fair_price.py     -> measures the models, then writes data/fair_prices.json and Cassandra
 
 Fair = the usual price asked in our catalogue for these specifications. It is not the true value.
 Each laptop is estimated by a model that never saw its price, nor any laptop with the same
@@ -173,14 +173,20 @@ def main():
     importance = permutation_importance(final, X, y, n_repeats=20, random_state=0, scoring="neg_mean_absolute_error").importances_mean
     ranked = sorted(zip(COLUMNS, importance / importance.clip(0).sum()), key=lambda t: -t[1])
     print("Most useful:", ", ".join(f"{k} {v:.0%}" for k, v in ranked[:6]))
+    import shelf_prices
+    others, shelves = shelf_prices.estimate([p for p in from_cassandra() if p["category"] != "laptop"], price)
+    shelf_prices.show(shelves)
+    shelves["shelves"]["laptop"] = {"products": len(kept), "error": report[best]["median"], "median_price_error": report["Prix médian (référence)"]["median"], "shown": True}
     OUT.write_text(json.dumps({"model": best, "laptops": len(kept), "configurations": len(set(groups)), "errors": report, "gain_interval": gains,
-                               "coverage": float(np.mean(inside)), "importance": [[k, float(v)] for k, v in ranked], "prices": out},
+                               "coverage": float(np.mean(inside)), "importance": [[k, float(v)] for k, v in ranked], "others": shelves, "prices": {**out, **others}},
                               ensure_ascii=False, indent=1), encoding="utf-8")
     from connection import open_cluster
     from prices import save
     cluster = open_cluster()
-    print(f"{save(cluster.connect('soukflow'), out)[0]} estimates written in Cassandra")
+    print(f"{save(cluster.connect('soukflow'), {**out, **others})[0]} estimates written in Cassandra")
     cluster.shutdown()
+    import summary
+    summary.write()  # the error of each shelf, shown beside its estimates
     names = {p["id"]: p for p in kept}
     for title, sign in (("Cheapest for their specifications", 1), ("Most expensive for their specifications", -1)):
         print("\n" + title)

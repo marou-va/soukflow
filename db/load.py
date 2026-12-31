@@ -2,6 +2,7 @@
 
 Usage: python db/load.py data/ultrapc_YYYY-MM-DD.jsonl
 """
+import collections
 import datetime as dt
 import json
 import pathlib
@@ -10,13 +11,13 @@ import sys
 import zlib
 from decimal import Decimal
 
-from cassandra.concurrent import execute_concurrent
 from cassandra.query import UNSET_VALUE
 
-from connection import open_cluster
+from connection import open_cluster, write_all
 
-sys.path.insert(0, str(pathlib.Path(__file__).parents[1] / "matching"))
-from match import config_key, features, normalise, phone_key, reference_key  # noqa: E402
+sys.path[:0] = [str(pathlib.Path(__file__).parents[1] / folder) for folder in ("matching", "collector")]
+from classify import market  # noqa: E402
+from match import config_key, features, name_key, normalise, phone_key, reference_key  # noqa: E402
 
 BUCKETS = 4
 # Shops put spare parts beside the products: a word that starts the name of an accessory.
@@ -57,10 +58,15 @@ def category(r):
     # Shops misfile products: UltraPC lists the Mac Mini, a desktop, under laptops.
     if r["specs"].get("Type de produit") == "Mini PC":
         return "mini_pc"
+    if r.get("shop") == "jumia" and r["category"] in ("fashion", "sport", "beauty", "baby", "tv", "home"):
+        return market(r["name"], r["category"])
     name = r["name"].lower()
-    if r["category"] == "laptop" and re.search(r"\bsac\b|housse|sacoche|\btable\b|\bsupport\b", name) and not features(name)["cpu_family"]:
-        return "accessory"
-    first = re.sub(r"^\d+ ", "", normalise(name)).split()[0]
+    if r["category"] == "laptop":
+        f = features(name)
+        if not f["cpu_family"] and (re.search(r"\bsac\b|housse|sacoche|\btable\b|\bsupport\b", name)
+                                    or not f["ram"] and not f["storage"] and (not f["brand"] or re.search(r"trackpad|clavier|\bkeys\b", name))):
+            return "accessory"
+    first = re.sub(r"^\d+ ", "", normalise(name)).split(" ")[0]
     if re.fullmatch(PARTS.get(r["category"], "-"), first):
         return "accessory"
     if r["category"] == "bike" and first == "trottinette":
@@ -78,6 +84,39 @@ def latest_files(folder):
     return [last[shop] for shop in sorted(last)]
 
 
+def link(rows):
+    """Join the offers of several shops that have the same name, when one of them does not give the barcode.
+
+    Not when it is unclear: two barcodes for one name, two offers in one shop, or prices too far apart.
+    """
+    named = collections.defaultdict(list)
+    for r in rows:
+        key = r["category"] not in ("laptop", "phone") and name_key(r["name"])
+        if key:
+            named[key].append(r)
+    for key, group in named.items():
+        shops, codes = [r["shop"] for r in group], {r["product_id"] for r in group if r["product_id"].startswith("ean:")}
+        prices = [float(r["price"]) for r in group]
+        if len(group) > 1 and len(set(shops)) == len(shops) and len(codes) <= 1 and max(prices) <= 2.5 * min(prices):
+            for r in group:
+                r["product_id"] = min(codes) if codes else f"name:{key}"
+
+
+def read_files(files):
+    """All the offers. Two shops may name one product differently: it then takes the shelf that most of them give."""
+    rows = [json.loads(line) for f in files for line in pathlib.Path(f).read_text(encoding="utf-8").splitlines()]
+    shelves = collections.defaultdict(collections.Counter)
+    for r in rows:
+        r["product_id"], r["category"] = product_id(r), category(r)
+    link(rows)
+    for r in rows:
+        shelves[r["product_id"]][r["category"]] += 1
+    for r in rows:
+        found = shelves[r["product_id"]]
+        r["category"] = min(found, key=lambda c: (-found[c], c))
+    return rows
+
+
 def brand_of(r):
     # Jumia puts "RENEWED" as the brand
     return ((features(r["name"])["brand"] if r["category"] in COMPUTING else None) or r["brand"] or "unknown").upper()
@@ -85,34 +124,34 @@ def brand_of(r):
 
 def keys(r):
     """Where this offer is stored: its full key in each product table."""
-    pid, c = product_id(r), category(r)
-    return {"products_by_category": (c, bucket(pid), pid), "products_by_brand": (c, brand_of(r), pid), "offers_by_product": (pid, r["shop"], r["offer_id"])}
+    pid, c = r["product_id"], r["category"]
+    return {"products_by_category": (c, bucket(pid), pid), "products_by_brand": (c, brand_of(r), pid), "offers_by_product": (pid, r["shop"], r["offer_id"]),
+            "offers_by_category": (c, bucket(pid), pid, r["shop"], r["offer_id"])}
 
 
-def main(path):
-    with open(path, encoding="utf-8") as f:
-        rows = [json.loads(line) for line in f]
+def main(rows):
     cluster = open_cluster()
     s = cluster.connect("soukflow")
     cat = s.prepare("INSERT INTO products_by_category (category,bucket,product_id,name,brand,specs) VALUES (?,?,?,?,?,?)")
     brand = s.prepare("INSERT INTO products_by_brand (category,brand,product_id,name) VALUES (?,?,?,?)")
-    offer = s.prepare("INSERT INTO offers_by_product (product_id,shop,offer_id,name,condition,price,in_stock,url,seen_on) VALUES (?,?,?,?,?,?,?,?,?)")
+    offer = s.prepare("INSERT INTO offers_by_product (product_id,category,shop,offer_id,name,condition,price,in_stock,url,seen_on) VALUES (?,?,?,?,?,?,?,?,?,?)")
+    shelf = s.prepare("INSERT INTO offers_by_category (category,bucket,product_id,shop,offer_id,name,brand,specs,price,in_stock,url,seen_on) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)")
     hist = s.prepare("INSERT INTO price_history_by_offer (shop,offer_id,day,price,in_stock) VALUES (?,?,?,?,?)")
     todo = []
     for r in rows:
-        pid, price, day = product_id(r), Decimal(r["price"]), dt.date.fromisoformat(r["day"])
-        f, c = features(r["name"]), category(r)
+        pid, price, day = r["product_id"], Decimal(r["price"]), dt.date.fromisoformat(r["day"])
+        f, c = features(r["name"]), r["category"]
         b = brand_of(r)
         stock = UNSET_VALUE if r["in_stock"] is None else r["in_stock"]  # unknown: write nothing
         todo += [(cat, (c, bucket(pid), pid, r["name"], b, r["specs"])), (brand, (c, b, pid, r["name"])),
-                 (offer, (pid, r["shop"], r["offer_id"], r["name"], f["condition"], price, stock, r["url"], day)),
+                 (offer, (pid, c, r["shop"], r["offer_id"], r["name"], r["specs"].get("condition") or f["condition"], price, stock, r["url"], day)),
+                 (shelf, (c, bucket(pid), pid, r["shop"], r["offer_id"], r["name"], b, r["specs"], price, stock, r["url"], day)),
                  (hist, (r["shop"], r["offer_id"], day, price, stock))]
     # Many small writes sent together, not a BATCH: a batch over many partitions overloads one node.
-    execute_concurrent(s, todo, concurrency=32, raise_on_first_error=True)
+    write_all(s, todo)
     print(f"{len(rows)} products loaded")
     cluster.shutdown()
-    return rows
 
 
 if __name__ == "__main__":
-    main(sys.argv[1])
+    main(read_files(sys.argv[1:]))

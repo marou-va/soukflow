@@ -213,8 +213,8 @@ def rank(w, products, top=None):
     fewest = min(distance.values())
     kept = [p for p in pool if distance[p["id"]] == fewest]
     weights = WEIGHTS_CHEAP if w["cheap"] or not w["max_price"] else WEIGHTS
-    index = TextIndex(pool)
-    text = {p["id"]: index.score(w["query"], p["id"]) for p in kept}
+    index = TextIndex(pool) if words(w["query"]) else None  # nothing typed: no need to weigh every word of the shelf
+    text = {p["id"]: index.score(w["query"], p["id"]) if index else 0 for p in kept}
     best_text, low, high = max(text.values()) or 1, min(p["price"] for p in kept), max(p["price"] for p in kept)
     results = []
     for p in kept:

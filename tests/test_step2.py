@@ -22,6 +22,10 @@ class Matching(unittest.TestCase):
                          ("msi", "i713620h", 16, 512, "rtx3050", 15.6))
         self.assertIn("a13uc-2230xma", f["refs"])
 
+    def test_short_processor_names(self):
+        self.assertEqual([features(n)["cpu_family"] for n in ("HP ProBook 445 G10 AMD R5 7530u 16GB 512G SSD", "Lenovo ThinkPad L16 U5- 16 Go -512 Go SSD", "MSI Thin i5 8Go")],
+                         ["ryzen5", "ultra5", "i5"])
+
     def test_same_reference(self):
         self.assertEqual(compare(P(MSI), P("PC Gamer MSI Cyborg 15 A13UC-2230XMA - Core i7 13620H - 16 Go - 512 Go SSD"))[0], "same")
 

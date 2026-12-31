@@ -12,8 +12,18 @@ from match import normalise
 from search import USAGES, blank, understand
 
 KINDS = (  # the first match wins: "sac de couchage" must come before "sac"
-    ("sleeping", r"sacs? de couchage|matelas|oreillers?|duvets?|hamacs?"), ("fitness", r"velos? d.?appartement|tapis (?:de course|roulant)|musculation|halteres?|banc|rack"),
-    ("portable_monitor", r"ecrans? portables?|moniteurs?|monitor"), ("mini_pc", r"mini ?pc|mac mini"), ("powerbank", r"power ?banks?|batteries? externes?"),
+    ("appliance", r"electromenager|aspirateurs?|refrigerateurs?|frigo|machine a laver|lave.linge|mixeurs?|blender|bouilloire|micro.ondes?|cafetiere|climatiseurs?|air ?fryer|friteuse"),
+    ("makeup", r"maquillage|mascara|rouge a levres|fond de teint|vernis"), ("sun", r"creme solaire|ecran solaire|ecran total|spf ?\d*"), ("hair", r"shampo\w+|cheveux|anti ?chute|coloration"), ("dental", r"dentifrices?|brosses? a dents?|bain de bouche"),
+    ("supplement", r"complements? alimentaires?|vitamines?|magnesium|collagene|omega ?3"), ("medical", r"tensiometres?|thermometres?|pansements?|genouilleres?"),
+    ("sleeping", r"sacs? de couchage|duvets?|hamacs?"), ("bed", r"lits?|matelas|sommiers?"), ("bedding", r"couettes?|oreillers?|draps?|rideaux?|tapis de (?:sol|salon|bain)|coussins?|serviettes?"),
+    ("toy", r"jouets?|jeux? de societe|poupees?|peluches?|puzzles?|lego|playmobil"), ("face", r"serums?|contour des yeux|nettoyant visage|creme (?:visage|hydratante|anti ?rides?)|visage|acne|demaquillant|eau micellaire"), ("body", r"gel douche|deodorants?|savons?|creme (?:mains?|pieds?|corps)"),
+    ("disk", r"disques? durs?|cles? usb|disque ssd"), ("graphics", r"cartes? graphiques?"), ("motherboard", r"cartes? meres?"), ("memory", r"barrettes?"), ("processor", r"^processeurs?|processeur seul"), ("case", r"boitiers? pc"),
+    ("cooling", r"watercooling|ventirads?|pates? thermiques?"), ("mousepad", r"tapis de souris"), ("keyboard", r"claviers?"), ("mouse", r"souris"), ("camera", r"webcams?|microphones?|micros?"),
+    ("desktop", r"(?:pc|ordinateurs?) (?:de )?bureau|pc fixe|tour gamer"), ("table", r"bureau|tables?|tables? basses?"), ("chair", r"chaises?|tabourets?"), ("sofa", r"canapes?|fauteuils?|poufs?"),
+    ("storage", r"etageres?|armoires?|commodes?|bibliotheques?|meubles? tv|buffets?|rangements?"), ("light", r"lampes?|lampadaires?|luminaires?|ampoules?|suspensions?"), ("kitchen", r"casseroles?|poeles?|assiettes?|verres?|couverts|mugs?"),
+    ("swimwear", r"maillots? de bain|bikinis?"), ("racket", r"raquettes?"), ("skate", r"rollers?|skateboards?|skate"), ("nutrition", r"proteines?|whey|barres? energetiques?"),
+    ("underwear", r"brassieres?|boxers?|sous.vetements?|slips?"), ("fitness", r"velos? d.?appartement|tapis (?:de course|roulant)|musculation|halteres?|banc|rack"),
+    ("portable_monitor", r"ecrans? portables?"), ("monitor", r"ecrans?|moniteurs?|monitor"), ("mini_pc", r"mini ?pc|mac mini"), ("powerbank", r"power ?banks?|batteries? externes?"),
     ("tablet", r"tablettes?|tablets?|ipads?"), ("watch", r"montres?|smart ?watch|chronometres?"),
     ("headphones", r"ecouteurs?|casques? (?:audio|bluetooth|sans fil)|airpods|earbuds|buds|headphones?"),
     ("laptop", r"pcs?|ordinateurs?|ordis?|laptops?|macbooks?|notebooks?|thinkpads?|elitebooks?|probooks?|latitude|ideapad|vivobook"),
@@ -22,9 +32,16 @@ KINDS = (  # the first match wins: "sac de couchage" must come before "sac"
     ("scooter", r"trottinettes?"), ("bike", r"velos?|vtt|vtc|draisiennes?|bicyclettes?"), ("tent", r"tentes?"), ("ball", r"ballons?"),
     ("bottle", r"gourdes?|bouteilles?|shakers?"), ("sunglasses", r"lunettes?"), ("gloves", r"gants?|moufles?"),
     ("hat", r"bonnets?|casquettes?|chapeaux?|bobs?|chapkas?"), ("socks", r"chaussettes?"), ("pants", r"leggings?|pantalons?|collants?|joggings?"),
+    ("tshirt", r"t.?shirts?|debardeurs?|polos?|maillots?"), ("shorts", r"shorts?|bermudas?|cuissards?"),
     ("sweater", r"pulls?|polaires?|sweats?(?:-?shirts?)?|gilets?"), ("jacket", r"vestes?|doudounes?|manteaux?|blousons?|parkas?|coupe.vent"),
     ("shoes", r"chaussures?|baskets?|sneakers?|bottes?|sandales?|claquettes?|sebbat"), ("backpack", r"sacs?|cartables?|sac a dos"),
-    ("fashion", r"vetements?|robes?|chemises?"), ("beauty", r"beaute|parfums?|maquillage|creme"), ("baby", r"bebes?|poussettes?|couches"), ("home", r"maison|cuisine|meubles?"))
+    ("fashion", r"vetements?|robes?|chemises?"), ("beauty", r"beaute|parfums?|creme"), ("baby", r"bebes?|poussettes?|couches"), ("home", r"maison|cuisine|meubles?"))
+HARDWARE = {"graphics", "processor", "motherboard", "memory", "psu", "case", "cooling", "component", "desktop", "monitor", "disk"}
+# Words that only name the shelf: few products write them, so they must not filter.
+WEAK = {**dict.fromkeys(HARDWARE, set("carte cartes graphique graphiques mere meres processeur processeurs ecran ecrans moniteur disque disques dur durs barrette barrettes memoire boitier boitiers pc fixe bureau alimentation".split())),
+        "keyboard": {"clavier", "claviers"}, "mouse": {"souris"}, "camera": {"micro", "micros"}, "sun": {"creme", "solaire", "solaires", "ecran", "total"},
+        "toy": {"jouet", "jouets", "jeu", "jeux"}, "face": {"visage"}, "makeup": {"maquillage"}, "supplement": {"complement", "complements", "alimentaire", "alimentaires"},
+        "appliance": {"electromenager"}, "baby": {"bebe", "bebes"}}
 PEOPLE = {"homme": r"hommes?|garcon adulte|mari|pere|papa|men", "femme": r"femmes?|mere|maman|epouse|women", "enfant": r"enfants?|filles?|garcons?|fils|kids?|junior"}
 LIGHT, TOUCH, CHEAP = r"leger|legere|light|transportable|compact|petit", r"tactile|touch", r"(?:pas|moins) chere?s?|cheap|economique|petit prix|rkhi[sc]a?"
 STOP = set("""un une des le la les de du d l a au aux et ou en pour par avec sans sur dans mon ma mes ton son sa ce cette qui que je j tu il on veux veut voudrais cherche
@@ -96,7 +113,8 @@ class Reader:
         else:
             for word, pattern in PEOPLE.items():
                 if re.search(rf"\b(?:{pattern})\b", text):
-                    out["audience"] = word
+                    if category not in ("toy", "baby", *HARDWARE):  # these shops do not say for whom
+                        out["audience"] = word
                     used.append(pattern)
                     break
             for activity, pattern in ACTIVITIES.items():
@@ -137,6 +155,11 @@ class Reader:
             keep += [x for x in re.findall(r"\b[6-9]\d\d\b", re.sub(r"\d+\s*(?:go|gb|dhs?|mad|k)\b", " ", text)) if x in self.words["laptop"] and int(x) not in (w["min_price"], w["max_price"])]
             if out.get("model") in keep:
                 del out["model"]
+        keep = [x for x in keep if x not in WEAK.get(category, ())]
+        if category in HARDWARE:  # "rtx 5060", "ddr5 32": here the numbers are the name of the product
+            prices = {str(w[k]) for k in ("min_price", "max_price") if w[k]}
+            keep = [x for x in dict.fromkeys(re.findall(r"[a-z0-9]+", text)) if x in self.words[category] and x not in prices and x not in WEAK[category]
+                    and (x in keep or re.search(r"\d", x) or x in ("rtx", "gtx", "rx", "ryzen", "core", "ultra"))]
         if keep:
             out["text"] = " ".join(keep[:4])
         return {"category": category, "unsure": unsure and not named, "criteria": {k: (1 if v is True else v) for k, v in out.items() if k != "category"},

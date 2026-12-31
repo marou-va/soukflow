@@ -136,6 +136,12 @@ class ShopFile(unittest.TestCase):
                 pathlib.Path(d, n + ".jsonl").write_text(json.dumps({}))
             self.assertEqual([f.stem for f in latest_files(d)], ["jumia_2026-12-20", "kiabi_2026-12-24"])
 
+    def test_hardware_keeps_its_numbers(self):
+        offer = lambda n: [{"shop": "pcstore", "name": n, "price": 5000, "in_stock": True, "url": "u"}]
+        reader = Reader([product("a", "graphics", offer("MSI RTX 5060 8G GAMING OC")), product("b", "graphics", offer("MSI RTX 3050 6G")), product("c", "processor", offer("AMD Ryzen 7 7800X3D Tray"))])
+        self.assertEqual(reader.read("carte graphique rtx 5060 moins de 6000 dh"), {**reader.read("carte graphique rtx 5060 moins de 6000 dh"), "category": "graphics", "criteria": {"max_price": 6000, "text": "rtx 5060"}})
+        self.assertEqual(reader.read("processeur ryzen 7 7800x3d")["criteria"]["text"], "ryzen 7 7800x3d")
+
     def test_spare_parts_are_not_bikes(self):
         r = lambda c, n: category({"category": c, "name": n, "specs": {}})
         self.assertEqual([r("bike", "Pédales plates"), r("bike", "Trottinette électrique"), r("bike", "Vélo"), r("tent", "2 mâts de camping"), r("tent", "Tente 2 places")],

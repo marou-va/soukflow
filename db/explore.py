@@ -8,7 +8,7 @@ from cassandra.query import SimpleStatement
 
 KEYSPACE, ROWS, PARTITIONS = "soukflow", 50, 200
 QUESTIONS = {"products_by_category": "Quels produits sont dans ce rayon ?", "products_by_brand": "Quels produits cette marque a-t-elle dans ce rayon ?",
-             "offers_by_product": "Qui vend ce produit, et à quel prix ?", "price_history_by_offer": "Comment le prix de cette offre a-t-il évolué ?"}
+             "offers_by_product": "Qui vend ce produit, et à quel prix ?", "offers_by_category": "Que vend ce rayon, avec toutes les offres ?", "shelves_by_site": "Que contient la boutique ?", "price_history_by_offer": "Comment le prix de cette offre a-t-il évolué ?"}
 ORDER = {"partition_key": 0, "clustering": 1, "static": 2, "regular": 3}
 
 

@@ -36,6 +36,12 @@ class Store:
     def shelf(self, *categories):
         return [p for p in self.everything() if p["category"] in categories]
 
+    def summary(self):
+        return options(self.everything())
+
+    def category(self, pid):
+        return next((p["category"] for p in self.everything() if p["id"] == pid), None)
+
     def everything(self):
         if self.down:
             raise OperationTimedOut("stopped")

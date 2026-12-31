@@ -1,9 +1,11 @@
 """Shared connection: one node or three, with the choices that let a node stop without stopping the shop."""
 import socket
+import time
 from concurrent.futures import ThreadPoolExecutor
 
-from cassandra import ConsistencyLevel
-from cassandra.cluster import EXEC_PROFILE_DEFAULT, Cluster, ExecutionProfile
+from cassandra import ConsistencyLevel, OperationTimedOut, Unavailable, WriteTimeout
+from cassandra.concurrent import execute_concurrent
+from cassandra.cluster import EXEC_PROFILE_DEFAULT, Cluster, ExecutionProfile, NoHostAvailable
 from cassandra.connection import DefaultEndPoint, DefaultEndPointFactory
 from cassandra.policies import ConstantReconnectionPolicy, ConstantSpeculativeExecutionPolicy, DCAwareRoundRobinPolicy, TokenAwarePolicy
 
@@ -37,3 +39,19 @@ def open_cluster(timeout=30):
         request_timeout=timeout)
     return Cluster([DefaultEndPoint("127.0.0.1", p) for p in ready or [9042]], endpoint_factory=LocalPorts(), connect_timeout=10,
                    control_connection_timeout=10, reconnection_policy=ConstantReconnectionPolicy(2.0, None), execution_profiles={EXEC_PROFILE_DEFAULT: profile})
+
+
+def write_all(session, todo, pause=5):
+    """Run the writes together, then again only those that failed: the computer may have slept, or the node been slow.
+
+    Every write gives a full key and full values, so doing it twice changes nothing."""
+    for attempt in range(4):
+        results = execute_concurrent(session, todo, concurrency=32, raise_on_first_error=False)
+        failed = [(w, r.result_or_exc) for w, r in zip(todo, results) if not r.success]
+        if not failed:
+            return
+        if attempt == 3 or not isinstance(failed[0][1], (OperationTimedOut, WriteTimeout, Unavailable, NoHostAvailable)):
+            raise failed[0][1]
+        print(f"{len(failed)} writes to do again", flush=True)
+        time.sleep(pause)
+        todo = [w for w, _ in failed]

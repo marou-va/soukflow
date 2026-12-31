@@ -21,9 +21,9 @@ import urllib.request
 DELAY = 3
 # listing -> pages to read. The category comes from each card, not from the page.
 J = "https://www.jumia.ma/"
-LISTINGS = {J + "pc-portables/": 6, J + "telephone-tablette/": 4, J + "ordinateurs-accessoires-informatique/": 3,
-            J + "electronique/": 4, J + "jeux-videos-consoles/": 3, J + "maison-cuisine-jardin/": 4,
-            J + "fashion-mode/": 4, J + "beaute-hygiene-sante/": 3, J + "sports-loisirs/": 3, J + "bebe-puericulture/": 3}
+LISTINGS = {J + "pc-portables/": 20, J + "telephone-tablette/": 20, J + "ordinateurs-accessoires-informatique/": 10,
+            J + "electronique/": 15, J + "jeux-videos-consoles/": 10, J + "maison-cuisine-jardin/": 15,
+            J + "fashion-mode/": 15, J + "beaute-hygiene-sante/": 10, J + "sports-loisirs/": 10, J + "bebe-puericulture/": 10}
 # Pattern in Jumia's own category path -> our category. The first match wins, so the precise ones come first.
 CATEGORIES = (
     (r"/Laptops\b", "laptop"), (r"Mobile Phones|Smartphones", "phone"), (r"/Tablets\b(?!/Laptops|.*/Laptops)", "tablet"),
@@ -88,25 +88,34 @@ def main():
         day = files[-1].name.split("_")[0]
         pages = [f.read_text(encoding="utf-8") for f in files if f.name.startswith(day)]
     else:
-        day, pages = dt.date.today().isoformat(), []
-        urls = [u if n == 1 else f"{u}?page={n}" for u, last in LISTINGS.items() for n in range(1, last + 1)]
-        for n, url in enumerate(urls, 1):
-            req = urllib.request.Request(url, headers={"User-Agent": agent})
-            try:
-                with urllib.request.urlopen(req, timeout=25) as r:
-                    pages.append(r.read().decode("utf-8", "replace"))
-            except urllib.error.HTTPError as e:  # one missing page must not lose the others
-                print(f"{url}: HTTP {e.code}")
-                pages.append("")
-            # Kept locally, so a parsing bug can be fixed without asking Jumia again.
-            (raw / f"{day}_{n}.html").write_text(pages[-1], encoding="utf-8")
-            time.sleep(DELAY)
+        day, pages, n = dt.date.today().isoformat(), [], 0
+        for shelf, last in LISTINGS.items():
+            for number in range(1, last + 1):
+                n += 1
+                # Kept locally: a parsing bug can be fixed, or a cut collection finished, without asking Jumia again.
+                saved = raw / f"{day}_{n}.html"
+                if not saved.exists():
+                    req = urllib.request.Request(shelf if number == 1 else f"{shelf}?page={number}", headers={"User-Agent": agent})
+                    try:
+                        with urllib.request.urlopen(req, timeout=40) as r:
+                            saved.write_text(r.read().decode("utf-8", "replace"), encoding="utf-8")
+                    except urllib.error.HTTPError as e:
+                        if e.code != 404:  # refused or overloaded: never insist
+                            sys.exit(f"Jumia answers {e.code}. Stopped; run again later to continue.")
+                        saved.write_text("", encoding="utf-8")
+                    except OSError as e:
+                        sys.exit(f"Connection lost ({e}). Run again: it continues where it stopped.")
+                    print(f"{shelf.split('/')[3]} page {number}/{last}", flush=True)
+                    time.sleep(DELAY)
+                pages.append(saved.read_text(encoding="utf-8"))
+                if "<article" not in pages[-1]:  # end of the shelf
+                    n += last - number  # keep the same file numbers at each run
+                    break
     rows, skipped = {}, []
     for n, page in enumerate(pages, 1):
         found, bad = parse_listing(page, day)
         skipped += bad
         rows.update({r["offer_id"]: r for r in found})
-        print(f"page {n}: {len(found)} products")
     if not rows:
         sys.exit(f"0 products, {len(skipped)} cards skipped: nothing saved. First: {skipped[:3]}")
     out = pathlib.Path("data") / f"jumia_{day}.jsonl"

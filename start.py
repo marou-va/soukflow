@@ -90,7 +90,7 @@ def prepare(copies):
     now = session.execute("SELECT replication FROM system_schema.keyspaces WHERE keyspace_name='soukflow'").one().replication["dc1"]
     if int(now) != copies:  # only on a new cluster, before any product is loaded
         session.execute(f"ALTER KEYSPACE soukflow WITH replication = {{'class': 'NetworkTopologyStrategy', 'dc1': {copies}}}")
-    empty = not session.execute("SELECT product_id FROM soukflow.offers_by_product LIMIT 1").one()
+    empty = not session.execute("SELECT category FROM soukflow.shelves_by_site LIMIT 1").one()  # written last: a loading cut half-way starts again
     cluster.shutdown()
     if empty:
         if not list((ROOT / "data").glob("*_20??-??-??.jsonl")):

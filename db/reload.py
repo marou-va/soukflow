@@ -6,15 +6,15 @@ still has its products and a second run finishes the work. The price history is 
 import json
 import pathlib
 
-from cassandra.concurrent import execute_concurrent
-
-from connection import open_cluster
-from load import keys, latest_files, main
+from connection import open_cluster, write_all
+from load import keys, latest_files, main, read_files
 from prices import save
+from summary import write
 
 ROOT = pathlib.Path(__file__).parents[1]
 KEYS = {"products_by_category": ("category", "bucket", "product_id"), "products_by_brand": ("category", "brand", "product_id"),
-        "offers_by_product": ("product_id", "shop", "offer_id")}
+        "offers_by_product": ("product_id", "shop", "offer_id"),
+        "offers_by_category": ("category", "bucket", "product_id", "shop", "offer_id")}
 
 
 def clean(session, wanted):
@@ -27,7 +27,7 @@ def clean(session, wanted):
     gone = session.prepare("DELETE FROM offers_by_product WHERE product_id=?")  # also removes the static estimate
     ids = {k[0] for k in wanted["offers_by_product"]}
     todo += [(gone, (r.product_id,)) for r in session.execute("SELECT DISTINCT product_id FROM offers_by_product") if r.product_id not in ids]
-    execute_concurrent(session, todo, concurrency=32, raise_on_first_error=True)
+    write_all(session, todo)
     return len(todo)
 
 
@@ -36,11 +36,12 @@ def reload():
     if not files:
         raise SystemExit("No data file: tables left as they are.")
     wanted = {t: set() for t in KEYS}
-    for f in files:
-        print(f.name, end=": ", flush=True)
-        for r in main(f):
-            for table, key in keys(r).items():
-                wanted[table].add(key)
+    print(", ".join(f.name for f in files), flush=True)
+    rows = read_files(files)
+    main(rows)
+    for r in rows:
+        for table, key in keys(r).items():
+            wanted[table].add(key)
     cluster = open_cluster()
     session = cluster.connect("soukflow")
     print(f"{clean(session, wanted)} old rows deleted")
@@ -49,6 +50,7 @@ def reload():
         written, orphans = save(session, json.loads(estimates.read_text(encoding="utf-8"))["prices"])
         print(f"{written} fair prices loaded, {orphans} without a product")
     cluster.shutdown()
+    print("%d shelves, %d products in the shop" % write())
 
 
 if __name__ == "__main__":

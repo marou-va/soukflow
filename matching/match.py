@@ -8,6 +8,7 @@
 """
 import collections
 import math
+import functools
 import re
 import unicodedata
 
@@ -25,10 +26,35 @@ REFS = [r"\b[a-z0-9]{4,8}-\d{3,4}(?!g[bo]|t[bo]|hz)[a-z]{2,5}\b", r"\b15-[a-z]{2
         r"\b[a-z]{1,3}\d{3,4}[a-z]{1,4}-[a-z]{1,2}\d{3,4}[a-z]{0,2}\b", r"\b8[0-3][a-z0-9]{2}[a-z0-9]{4}[a-z]{2}\b", r"\b[a-z]\d{3}[a-z]\d{1,2}\b", r"\bmp\d{3}\b"]
 
 
+@functools.lru_cache(200_000)  # the same names come back at every search
 def normalise(name):
     name = re.sub("[”″]", '"', name)  # first: NFKD would cut ″ into two signs
     t = "".join(c for c in unicodedata.normalize("NFKD", name.lower()) if not unicodedata.combining(c))
     return re.sub(r"[”″]|''", '"', re.sub(r"[‐-—]", "-", t)).replace("®", "")
+
+
+SAME = {"black": "noir", "noire": "noir", "white": "blanc", "blanche": "blanc", "red": "rouge", "blue": "bleu", "pink": "rose", "grey": "gris", "gray": "gris",
+        "shampooing": "shampoing", "gelule": "caps", "capsule": "caps", "gel": "gel", "comprime": "cp", "comp": "cp", "cpr": "cp", "gr": "g", "gb": "go", "tb": "to", "wireless": "sansfil"}
+SMALL_WORDS = set("a au aux avec d de des du en et for l la le les ou par pour the un une with sans-fil prix maroc nouveau new boite flacon tube".split())
+
+
+def name_key(name):
+    """The same words and the same quantities, in any order: the same product. None when the name says too little.
+
+    Strict on purpose. A missed match only hides an offer; a wrong one compares two different products.
+    """
+    t = re.sub(r"(\d),(\d)", r"\1.\2", normalise(name).replace("sans fil", "wireless"))
+    t = re.sub(r"(\d+(?:\.\d+)?) ?(ml|l|g|gr|mg|kg|cm|mm|m|w|go|gb|to|tb|hz|mhz|ui|iu)\b", lambda m: f" {m[1]}{SAME.get(m[2], m[2])} ", t)
+    t = re.sub(r"(\d) ?(gelules?|capsules?|comprimes?|sachets?|pieces?)\b", r"\1 \2", t)
+    words = set()
+    for w in re.findall(r"[a-z0-9.+%]+", t):
+        w = w.strip(".")
+        w = w[:-1] if len(w) > 3 and w.endswith("s") and w.isalpha() else w
+        if w and w not in SMALL_WORDS:
+            words.add(SAME.get(w, w))
+    if len(words) < 3 or not any(c.isdigit() for w in words for c in w):
+        return None
+    return " ".join(sorted(words))
 
 
 def features(name):
@@ -52,6 +78,7 @@ def features(name):
     if gpu:
         t = t.replace(gpu.group(0), " ")  # else its memory looks like RAM
 
+    t = re.sub(r"\bryaen\b", "ryzen", re.sub(r"\bu([579])\b", r"ultra \1", re.sub(r"\br([3579])\b", r"ryzen \1", t)))  # "R5", "U7": how some sellers write it
     f["cpu"] = f["cpu_family"] = f["gen"] = None
     for p in (r"\b(i[3579])\b", r"\b(ultra ?[579])\b(?: (\d{3}[a-z]{0,2})\b)?",
               r"\b(ryzen (?:ai )?[3579])\b(?: (\d{3,4}[a-z]{0,2})\b)?",

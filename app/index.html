@@ -25,8 +25,8 @@ h1{font-size:34px}
 #ask button{border:0;border-radius:7px;padding:9px 22px;background:var(--gold);color:#1d2b2a;font-weight:700}#ask button:hover{background:#f3c76d}
 #try{grid-column:2;display:flex;flex-wrap:wrap;gap:0 18px;color:#c3d7d1;font-size:15px}
 #try button{border:0;background:none;padding:6px 0;min-height:32px;color:#e2edea;text-decoration:underline;text-decoration-color:#ffffff55;text-underline-offset:4px}#try button:hover{text-decoration-color:#fff}
-#groups{display:flex;gap:4px;overflow-x:auto;margin-top:16px;scrollbar-width:none}
-#groups button{flex:none;min-height:46px;padding:8px 18px;border:0;border-radius:8px 8px 0 0;background:none;color:#d5e4df}
+#groups{display:flex;flex-wrap:wrap;gap:0 2px;margin-top:16px;scrollbar-width:none}
+#groups button{flex:none;min-height:46px;padding:8px 13px;border:0;border-radius:8px 8px 0 0;background:none;color:#d5e4df}
 #groups button:hover{background:#ffffff1c}#groups [aria-pressed=true]{background:var(--bg);color:var(--ink);font-weight:600}
 #tabs{display:flex;gap:8px;flex-wrap:wrap;padding-top:18px}
 .chip{min-height:38px;padding:5px 14px;border:1px solid var(--line);border-radius:20px;background:var(--bg)}
@@ -188,9 +188,10 @@ function active(){
 }
 function scale(r){ // where the price stands in the usual range
   const f=r.fair, x=price(r), a=Math.min(f.low*.75,x*.95), b=Math.max(f.high*1.15,x*1.03), at=y=>100*(y-a)/(b-a);
+  const what=r.laptop?'ses caractéristiques':'ce type de produit', error=(cats[S.category]||{}).error;
   const zone=el('i'), dot=el('u'); zone.style.left=at(f.low)+'%'; zone.style.width=at(f.high)-at(f.low)+'%'; dot.style.left=at(x)+'%';
   const s=el('div','scale '+r.verdict,zone,dot); s.setAttribute('aria-hidden','true');
-  return el('div','price',el('p',r.verdict,{low:'Prix bas pour ses caractéristiques. Vérifie bien l’annonce.',normal:'Prix habituel pour ses caractéristiques',high:'Prix élevé pour ses caractéristiques'}[r.verdict]),s,el('p','small',`Habituel : de ${num(f.low)} à ${mad(f.high)}`));
+  return el('div','price',el('p',r.verdict,{low:`Prix bas pour ${what}. Vérifie bien l’annonce.`,normal:`Prix habituel pour ${what}`,high:`Prix élevé pour ${what}`}[r.verdict]),s,el('p','small',`Habituel : de ${num(f.low)} à ${mad(f.high)}${!r.laptop&&error?` (estimation, erreur courante ${error} %)`:''}`));
 }
 const stock=o=>o.in_stock===true?'En stock':o.in_stock===false?'En rupture':'Stock à vérifier';
 const rate=r=>r.rating?el('p','facts',el('b','',String(r.rating).replace('.',',')+' / 5'),` selon ${num(r.reviews)} avis`):null;
@@ -218,7 +219,7 @@ async function detail(id){
     const mini=(q,gain)=>{const b=btn('row','',()=>detail(q.id)); b.replaceChildren(el('span','',q.title),el('b','',mad(price(q))),el('small','',line(q)||(q.rating?`${String(q.rating).replace('.',',')} / 5`:''),gain?el('em','',` ${num(price(r)-price(q))} MAD de moins`):'')); return b;};
     const facts=el('dl','',...r.facts.flatMap(([k,v])=>[el('dt','',k),el('dd','',cap(v))])), body=[
       el('div','head',Object.assign(el('h2','',r.title),{id:'st'}),close), rate(r), Object.assign(el('p','big',mad(price(r))),{style:'margin-top:16px'}),
-      r.fair?scale(r):r.laptop&&el('p','small','Pas d’avis sur le prix : l’annonce est incomplète.')];
+      r.fair?scale(r):el('p','small',r.laptop?'Pas d’avis sur le prix : l’annonce est incomplète.':'Pas d’avis sur le prix : ce rayon est trop varié pour une estimation fiable.')];
     if(r.better.length) body.push(el('h3','',r.laptop?'Aussi bien sur le papier, et moins cher':r.rating?'Aussi bien noté, même usage, et moins cher':'Même marque, autant de mémoire, et moins cher'),el('ul','',...r.better.map(q=>el('li','',mini(q,true)))));
     if(r.good.length+r.bad.length) body.push(el('h3','','À savoir'),el('ul','points',...r.good.map(t=>el('li','g',t)),...r.bad.map(t=>el('li','b',t))));
     if(r.facts.length) body.push(el('h3','','Caractéristiques'),facts);

@@ -6,20 +6,30 @@ Projet académique : **Apache Cassandra** (base NoSQL orientée colonnes) et **m
 ![Recherche d'un PC pour programmer à moins de 5 000 MAD : trois choix expliqués et prix habituel estimé](docs/boutique.png)
 
 ## Résultats
+La base contient **47 834 produits** et **53 219 offres** de 12 boutiques marocaines, dans 74 rayons. 4 513 produits sont vendus par plusieurs boutiques, donc comparables.
+
 | Question | SoukFlow | Point de comparaison |
 |---|---|---|
-| De combien se trompe l'estimation du prix d'un PC ? | **17,3 %** en moyenne | 40,2 % avec le prix médian |
+| De combien se trompe l'estimation du prix d'un PC portable ? | **20,2 %** en moyenne | 41,4 % avec le prix médian |
+| Et pour les autres produits ? | **21,5 %** d'erreur médiane | 45,1 % avec le prix médian du rayon |
 | La recherche trouve-t-elle de bons produits ? | **97 %** de bons résultats dans les 3 premiers | 47 % avec de simples mots-clés |
 | Et si un nœud Cassandra sur trois tombe ? | **102 réponses justes sur 102** | Avec deux nœuds arrêtés, la boutique refuse de répondre |
 
-Mesures : 198 PC en validation croisée, chaque configuration étant estimée sans avoir été vue ; 12 phrases d'informatique ; nœuds coupés avec `docker kill` pendant les recherches.
+Mesures : 456 PC portables et 47 039 autres produits, chacun estimé par un modèle qui n'a vu ni son prix ni celui de ses variantes. La recherche (12 phrases d'informatique) et les pannes (`docker kill` pendant les recherches) ont été mesurées sur la première base, de 1 221 offres.
 
-**Limites.** Les prix viennent d'un seul jour (24/12/2026) et ce sont des prix demandés, pas des prix de vente. La pertinence de la recherche a été jugée par une IA et reste à contrôler. Environ 70 % du catalogue vient de Decathlon. Les trois nœuds tournent sur le même ordinateur.
+**Limites**
+- Ce sont des prix demandés, pas des prix de vente. « Habituel » ne veut pas dire « juste » : le modèle lit un nom et une marque, il ne voit pas la qualité.
+- Plus de la moitié des offres viennent de parapharmacies ; il y a peu de téléphones et de tablettes.
+- L'estimation n'apparaît que dans 34 rayons sur 73, là où l'erreur médiane ne dépasse pas 30 %. Vélos, cuisine ou jouets sont trop variés.
+- Les rayons sont attribués par des règles sur les mots : quelques produits sont mal rangés.
+- L'historique couvre deux jours de collecte, les 24 et 30 décembre 2026.
+- La pertinence de la recherche a été jugée par une IA et reste à contrôler.
+- Les trois nœuds tournent sur le même ordinateur.
 
 ## Ce que fait l'application
 - Recherche par phrase (« pc pour coder moins de 5000 dh ») ou par filtres
 - Deux ou trois choix expliqués, et une alternative moins chère quand elle existe
-- Prix habituel d'un PC, avec une fourchette plutôt qu'un chiffre exact
+- Prix habituel, avec une fourchette plutôt qu'un chiffre exact, dans les rayons où l'estimation est assez fiable
 - Rapprochement des offres d'un même produit entre boutiques
 
 ## Comment ça marche
@@ -27,13 +37,13 @@ Mesures : 198 PC en validation croisée, chaque configuration étant estimée sa
 flowchart TD
   A[Boutiques] -->|collecte lente| B[Rapprochement des offres]
   B --> C[(Cassandra<br/>1 ou 3 nœuds)]
-  C <-->|lit les PC, écrit les prix habituels| D[Modèle de prix]
+  C <-->|lit les produits, écrit les prix habituels| D[Modèle de prix]
   C -->|relue à chaque recherche| E[Application web]
 ```
 
-- **Une table par question.** Cassandra ne fait pas de jointure : chaque table répond à une question précise, comme « qui vend ce produit ? ».
+- **Une table par question.** Cassandra ne fait pas de jointure : chaque table répond à une question précise, comme « qui vend ce produit ? ». Les offres sont aussi recopiées par rayon : une recherche coûte 4 lectures au lieu d'une par produit.
 - **Trois copies, deux réponses.** Avec trois nœuds, chaque donnée est écrite sur chacun et une lecture attend deux réponses : un nœud peut tomber sans perdre le dernier prix.
-- **Un modèle simple.** La régression Ridge a la plus faible erreur moyenne des quatre modèles essayés. L'écart avec les deux suivants reste incertain.
+- **Deux modèles de prix.** Les PC portables sont estimés d'après leurs caractéristiques (processeur, RAM, stockage) par une forêt aléatoire, choisie parmi quatre modèles dont les écarts restent incertains. Les autres produits le sont d'après leur nom, leur marque et leurs quantités, par une régression Ridge.
 
 La page `/base` montre l'intérieur de Cassandra : tables, clés, partitions et requêtes en direct.
 
@@ -74,8 +84,14 @@ Les catalogues ne sont pas dans le dépôt, car ils appartiennent aux boutiques.
 ```powershell
 .venv\Scripts\python collector/listings.py
 ```
-Compte 2 à 3 minutes : une page toutes les 2 secondes, chez Decathlon et Next Level PC. En option :
+Cette commande lit Decathlon, IKEA, Techspace, King Jouet et Next Level PC, une page toutes les 2 secondes au plus : compte plus d'une heure. Pour un premier essai rapide, une seule boutique suffit :
 ```powershell
+.venv\Scripts\python collector/listings.py techspace
+```
+Les autres boutiques, en option. Cotepara est la plus longue, plus d'une heure ; une collecte interrompue le même jour reprend où elle s'est arrêtée :
+```powershell
+.venv\Scripts\python collector/woocommerce.py pcstore
+.venv\Scripts\python collector/woocommerce.py paramise paradone parapromo cotepara
 .venv\Scripts\python collector/ultrapc.py
 .venv\Scripts\python collector/jumia.py
 ```
@@ -93,7 +109,7 @@ Cette commande démarre Cassandra, crée les tables, charge les produits si la b
 
 Pour arrêter : `Ctrl+C`, puis `docker stop -t 60 soukflow-cassandra`. Les données restent.
 
-Après une nouvelle collecte, recharge la base avec `.venv\Scripts\python db/reload.py`.
+Après une nouvelle collecte, recharge la base avec `.venv\Scripts\python db/reload.py` (environ 8 minutes pour 53 000 offres).
 
 ### Résister aux pannes : 3 nœuds
 ```powershell
@@ -122,7 +138,7 @@ Pendant que l'application tourne, dans un autre terminal :
 ```powershell
 .venv\Scripts\python ml/fair_price.py
 ```
-Le modèle lit les PC dans Cassandra et y écrit ses estimations : elles apparaissent à la recherche suivante. Compte quelques minutes sur un petit PC. Sans Jumia, il n'y a pas de PC reconditionnés : le programme affiche alors `nan` et un `RuntimeWarning`, sans conséquence.
+Le programme lit les produits dans Cassandra et y écrit ses estimations : elles apparaissent à la recherche suivante. Compte environ 10 minutes sur un petit PC. Il a besoin de PC portables : collecte au moins PC Store ou Jumia.
 
 ### Voir l'intérieur de Cassandra
 La page http://localhost:8000/base montre les tables et leurs clés, les partitions, les lignes, et les requêtes que la boutique envoie. On peut y écrire ses propres `SELECT` ; elle refuse toute modification.
@@ -141,6 +157,9 @@ Puis `DESCRIBE TABLES;`, `DESCRIBE TABLE offers_by_product;`, `SELECT * FROM off
 .venv\Scripts\python tests/test_form.py
 .venv\Scripts\python tests/test_fair_price.py
 .venv\Scripts\python tests/test_smart.py
+.venv\Scripts\python tests/test_collect.py
+.venv\Scripts\python tests/test_shelf_prices.py
+.venv\Scripts\python tests/test_write.py
 ```
 Chaque commande doit finir par `OK`. « skipped=1 » est normal sans les données UltraPC.
 
@@ -158,15 +177,15 @@ Chaque commande doit finir par `OK`. « skipped=1 » est normal sans les donnée
 ## Dossiers
 | Dossier | Rôle |
 |---|---|
-| `collector/` | Collecte lente et identifiée, import d'un fichier de boutique |
+| `collector/` | Collecte lente et identifiée, rangement par rayon, import d'un fichier de boutique |
 | `matching/` | Reconnaître un même produit |
 | `db/` | Tables, chargement, lecture en direct et exploration de Cassandra |
 | `search/` | Comprendre la phrase, classer, conseiller |
-| `ml/` | Modèle de prix |
+| `ml/` | Modèles de prix |
 | `app/` | Serveur et page web |
 | `tests/` | Tests, sans réseau ni Cassandra, sauf `check_cassandra.py` et `check_failure.py` |
 | `docs/` | Captures d'écran |
-| `slides/` | Présentation, parties 1 à 7 |
+| `slides/` | Présentation, parties 1 à 8 |
 
 ## Données
 Les pages et catalogues des boutiques ne sont pas publiés ici : ils leur appartiennent. Lire les conditions de chaque boutique avant toute collecte.

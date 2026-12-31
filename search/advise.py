@@ -2,6 +2,7 @@
 
 Every sentence shown is computed from the catalogue: no text is generated.
 """
+import collections
 import math
 import re
 
@@ -25,11 +26,14 @@ def facets(w, shelf, fields):
         if f == "usage":
             out[f] = {u: sum(fits(p, {**w, f: u}) for p in base) for u in NEEDS}
             continue
+        if f not in AT_LEAST and f != "screen":  # one pass: a shelf may have hundreds of brands
+            seen = collections.Counter(v for p in base for v in (set(p[f]) if isinstance(p[f], list) else [p[f]]) if v)
+            out[f] = {str(v): seen[v] for p in shelf for v in (p[f] if isinstance(p[f], list) else [p[f]]) if v}
+            continue
         count = {}
         values = {DISK.get(v, v) for p in shelf for v in (p[f] if isinstance(p[f], list) else [p[f]]) if v}
         for v in values:
-            count[str(v)] = sum((p[f] or 0) >= v * 0.9 if f in AT_LEAST else bool(p[f]) and abs(p[f] - v) <= 0.7 if f == "screen"
-                                else v in p[f] if isinstance(p[f], list) else p[f] == v for p in base)
+            count[str(v)] = sum((p[f] or 0) >= v * 0.9 if f in AT_LEAST else bool(p[f]) and abs(p[f] - v) <= 0.7 for p in base)
         out[f] = count
     return out
 
@@ -184,12 +188,12 @@ def similar(p, shelf, n=4):
 def pros_cons(p, shelf):
     """What stands out, against the other products of the same shelf."""
     good, bad = [], []
+    verdict = price_verdict(p)
+    if verdict == "low":
+        good.append(f"Prix {under(p)} % sous l’estimation du modèle")
+    if verdict == "high":
+        bad.append(f"Prix {-under(p)} % au-dessus de l’estimation du modèle")
     if p["category"] == "laptop":
-        verdict = price_verdict(p)
-        if verdict == "low":
-            good.append(f"Prix {under(p)} % sous l’estimation du modèle")
-        if verdict == "high":
-            bad.append(f"Prix {-under(p)} % au-dessus de l’estimation du modèle")
         if p["ram"]:
             (good if p["ram"] >= 16 else bad if p["ram"] < 8 else []).append(f"{p['ram']} Go de RAM" + (" : à l’aise pour plusieurs années" if p["ram"] >= 16 else " : vite limité"))
         if p["gen"] and p["gen"] < 8 and re.match(r"i\d", p["cpu_family"] or ""):

@@ -9,6 +9,7 @@ import json
 import pathlib
 import re
 import sys
+import threading
 import time
 import urllib.parse
 
@@ -25,13 +26,20 @@ from understand import Reader  # noqa: E402
 GROUPS = {
     "Informatique et téléphones": {"laptop": "PC portables", "phone": "Téléphones", "tablet": "Tablettes", "headphones": "Écouteurs", "watch": "Montres",
                                    "speaker": "Enceintes", "powerbank": "Batteries externes", "tv": "Télévisions", "games": "Jeux vidéo",
-                                   "portable_monitor": "Écrans portables", "mini_pc": "Mini PC"},
-    "Vêtements": {"jacket": "Vestes", "sweater": "Pulls et polaires", "pants": "Pantalons et leggings", "hat": "Bonnets et casquettes", "gloves": "Gants",
-                  "socks": "Chaussettes", "fashion": "Autres vêtements"},
+                                   "portable_monitor": "Écrans portables", "mini_pc": "Mini PC", "desktop": "PC de bureau", "monitor": "Écrans", "disk": "Disques et clés USB", "keyboard": "Claviers", "mouse": "Souris",
+                                   "mousepad": "Tapis de souris", "camera": "Webcams et micros", "peripheral": "Accessoires PC"},
+    "Composants PC": {"graphics": "Cartes graphiques", "processor": "Processeurs", "motherboard": "Cartes mères", "memory": "Mémoire RAM", "psu": "Alimentations",
+                      "case": "Boîtiers", "cooling": "Refroidissement", "component": "Autres composants"},
+    "Vêtements": {"jacket": "Vestes", "sweater": "Pulls et polaires", "pants": "Pantalons et leggings", "tshirt": "T-shirts et maillots", "shorts": "Shorts", "hat": "Bonnets et casquettes", "gloves": "Gants",
+                  "socks": "Chaussettes", "swimwear": "Maillots de bain", "underwear": "Sous-vêtements", "fashion": "Autres vêtements"},
     "Chaussures et sacs": {"shoes": "Chaussures", "backpack": "Sacs", "sunglasses": "Lunettes de soleil"},
     "Sport et plein air": {"bike": "Vélos", "scooter": "Trottinettes", "fitness": "Fitness", "tent": "Tentes", "sleeping": "Couchage", "ball": "Ballons",
-                           "bottle": "Gourdes", "sport": "Autres sports"},
-    "Maison et famille": {"home": "Maison", "beauty": "Beauté", "baby": "Bébé"}}
+                           "bottle": "Gourdes", "racket": "Raquettes", "skate": "Rollers et skate", "camping": "Camping", "nutrition": "Nutrition", "sport": "Autres sports"},
+    "Maison et famille": {"sofa": "Canapés et fauteuils", "chair": "Chaises", "table": "Tables et bureaux", "storage": "Rangements", "bed": "Lits et matelas",
+                          "bedding": "Textiles", "light": "Luminaires", "kitchen": "Cuisine", "appliance": "Électroménager", "home": "Décoration et maison", "baby": "Bébé", "toy": "Jouets"},
+    "Beauté et santé": {"face": "Visage", "sun": "Solaire", "body": "Corps et hygiène", "makeup": "Maquillage", "hair": "Cheveux", "dental": "Dents", "supplement": "Compléments alimentaires",
+                        "medical": "Petit matériel de santé", "beauty": "Autre beauté"}}
+GROUP = {c: g for g, cs in GROUPS.items() for c in cs}
 LABELS = {c: label for group in GROUPS.values() for c, label in group.items()}
 COMPUTER = ("usage", "condition", "brand", "ram", "storage", "screen", "cpu_family", "gpu")
 FIELDS = {"laptop": COMPUTER, "mini_pc": ("brand", "ram", "storage"), "portable_monitor": ("brand", "screen"),
@@ -62,7 +70,7 @@ def options(products):
                 count = collections.Counter(x for v, n in count.items() for x in [{120: 128, 250: 256, 500: 512}.get(v, v)] * n)
             order = sorted(count) if f in NUMBERS else [v for v, _ in count.most_common()]
             fields[f] = [[v, count[v]] for v in order]
-        out[c] = {"label": LABELS[c], "group": next(g for g, cs in GROUPS.items() if c in cs), "count": len(shelf), "fields": fields,
+        out[c] = {"label": LABELS[c], "group": GROUP[c], "count": len(shelf), "fields": fields,
                   "prices": [min(p["price"] for p in shelf), max(p["price"] for p in shelf)]}
     return out
 
@@ -172,28 +180,26 @@ def answer(params, products):
 
 def handler(store):
     """store: db/live.py, which reads Cassandra at every call. The tests give a small one."""
-    known = {"reader": None, "category": {}}  # words of the catalogue, to understand sentences; never used to answer
+    known, preparing = {"reader": None}, threading.Lock()  # words of the catalogue, to understand sentences; never used to answer
 
-    def everything():
-        products = store.everything()
-        known["reader"], known["category"] = Reader(products), {p["id"]: p["category"] for p in products}
-        return products
+    def reader():
+        with preparing:
+            if not known["reader"]:
+                known["reader"] = Reader(store.everything())
+            return known["reader"]
 
     def reply(path, params):
         if path == "/api/options":
-            products = everything()
-            return {"total": len(products), "day": "/".join(reversed(store.day.split("-"))), "categories": options(products)}
+            shelves = store.summary()
+            return {"total": sum(s["count"] for s in shelves.values()), "day": "/".join(reversed(store.day.split("-"))),
+                    "categories": {c: {"label": LABELS[c], "group": GROUP[c], **shelves[c]} for c in LABELS if c in shelves}}
         if path == "/api/search":
             category = params.get("category", "laptop")
             return answer(params, store.shelf(category) if category in LABELS else [])
         if path == "/api/understand":
-            if not known["reader"]:
-                everything()
-            return known["reader"].read(params.get("q", ""), params.get("category"))
+            return reader().read(params.get("q", ""), params.get("category"))
         if path == "/api/product":
-            if params.get("id") not in known["category"]:
-                everything()  # loaded in Cassandra after the page was opened
-            category = known["category"].get(params.get("id"))
+            category = store.category(params.get("id") or "-")
             return detail(params.get("id"), store.shelf(category) if category else [])
         if path == "/api/base":
             return {**explore.schema(store.session), "nodes": store.nodes()}
@@ -241,7 +247,16 @@ def handler(store):
 
         def log_message(self, *args):
             pass
+    Handler.reader = staticmethod(reader)
     return Handler
+
+
+def prepare(reader):
+    """Read the words of the catalogue ahead, so that the first sentence does not wait."""
+    try:
+        reader()
+    except DOWN:
+        pass  # done at the first sentence
 
 
 def main():
@@ -252,14 +267,16 @@ def main():
         sys.exit("Le port 8000 est déjà utilisé : SoukFlow tourne déjà, ou un autre programme l'occupe.")
     store = Live()
     try:
-        n = len(store.everything())
+        n = sum(s["count"] for s in store.summary().values())
         if not n:
             sys.exit("Cassandra est vide. Lance : python collector/listings.py puis python db/reload.py (voir README.md)")
         print(f"{n} produits dans Cassandra, lus en direct à chaque recherche.")
     except DOWN:  # start anyway: the page waits and works as soon as Cassandra answers
         print("Cassandra ne répond pas encore. Si elle est arrêtée : python start.py")
     print("Boutique : http://localhost:8000\nBase de données : http://localhost:8000/base\nCtrl+C pour arrêter", flush=True)
-    http.server.ThreadingHTTPServer(("127.0.0.1", 8000), handler(store)).serve_forever()
+    site = handler(store)
+    threading.Thread(target=prepare, args=(site.reader,), daemon=True).start()
+    http.server.ThreadingHTTPServer(("127.0.0.1", 8000), site).serve_forever()
 
 
 if __name__ == "__main__":
